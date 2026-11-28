@@ -1,0 +1,14 @@
+# Keep the build context small and free of local artefacts or secrets.
+# Note: tests/ is NOT ignored — the `test` target needs it. The `runtime`
+# target never copies it, so tests do not end up in the deployed image.
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+reports/
+.env
+.env.*
+Dockerfile
+.dockerignore
+.gitkeep
