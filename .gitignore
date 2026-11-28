@@ -89,3 +89,6 @@ FinalProjectGuidelinesAndEvaluationCriteria.pdf
 # Logs
 *.log
 logs/
+
+# Test / CI reports (JUnit XML written by the backend test container)
+/reports/
