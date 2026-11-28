@@ -3,11 +3,16 @@
 // Flow: checkout → backend tests (in Docker) → runtime image build → (optional) Docker Hub push
 // Runs entirely on the WSL2 Linux agent; nothing executes on the Windows controller.
 // Secrets come only from the Jenkins credential store; none are hardcoded here.
+//
+// Checkout note: the controller is Windows and its global Git tool points at git.exe. The
+// automatic Declarative checkout would run that Windows path on the Linux agent and fail,
+// so the default checkout is skipped and the Checkout stage clones with the agent's /usr/bin/git.
 
 pipeline {
     agent { label 'wsl2' }
 
     options {
+        skipDefaultCheckout(true)
         timestamps()
         disableConcurrentBuilds()
         buildDiscarder(logRotator(numToKeepStr: '20'))
@@ -28,6 +33,12 @@ pipeline {
     }
 
     environment {
+        // Source checked out on the agent. BUILD_BRANCH must match the job's Branch Specifier;
+        // change it to 'main' in the same PR that merges this pipeline into main.
+        REPO_URL            = 'https://github.com/sidGoswami725/SPE-Final-Project.git'
+        BUILD_BRANCH        = 'dev/ci-cd-foundation'
+        GIT_BIN             = '/usr/bin/git'
+
         DOCKERHUB_NAMESPACE = 'sidgoswami725'
         BACKEND_IMAGE       = "${DOCKERHUB_NAMESPACE}/ipl-backend"
         DOCKER_BUILDKIT     = '1'
@@ -36,10 +47,31 @@ pipeline {
     stages {
         stage('Checkout') {
             steps {
-                checkout scm
+                // Explicit Linux-git checkout into the current workspace. Safe for a fresh, reused or
+                // non-empty workspace: an invalid .git is recreated, the branch tip is force-checked-out
+                // and every untracked/ignored leftover is removed.
+                sh '''
+                    set -eu
+                    if ! "$GIT_BIN" rev-parse --is-inside-work-tree >/dev/null 2>&1 \
+                        || [ "$("$GIT_BIN" rev-parse --show-toplevel)" != "$(pwd -P)" ]; then
+                        echo "Initialising a fresh repository in $(pwd -P)"
+                        rm -rf .git
+                        "$GIT_BIN" init -q .
+                    fi
+                    if "$GIT_BIN" remote get-url origin >/dev/null 2>&1; then
+                        "$GIT_BIN" remote set-url origin "$REPO_URL"
+                    else
+                        "$GIT_BIN" remote add origin "$REPO_URL"
+                    fi
+                    "$GIT_BIN" fetch --no-tags --prune --depth 1 origin \
+                        "+refs/heads/$BUILD_BRANCH:refs/remotes/origin/$BUILD_BRANCH"
+                    "$GIT_BIN" checkout -q --force --detach "refs/remotes/origin/$BUILD_BRANCH"
+                    "$GIT_BIN" clean -q -ffdx
+                    echo "Checked out $BUILD_BRANCH at $("$GIT_BIN" rev-parse HEAD) using $("$GIT_BIN" --version)"
+                '''
                 script {
-                    env.GIT_COMMIT_FULL = sh(script: 'git rev-parse HEAD', returnStdout: true).trim()
-                    env.IMAGE_TAG       = sh(script: 'git rev-parse --short=12 HEAD', returnStdout: true).trim()
+                    env.GIT_COMMIT_FULL = sh(script: '"$GIT_BIN" rev-parse HEAD', returnStdout: true).trim()
+                    env.IMAGE_TAG       = sh(script: '"$GIT_BIN" rev-parse --short=12 HEAD', returnStdout: true).trim()
                     env.BUILD_TIME      = sh(script: 'date -u +%Y-%m-%dT%H:%M:%SZ', returnStdout: true).trim()
                     env.TEST_IMAGE      = "ipl-backend-test:${env.IMAGE_TAG}-b${env.BUILD_NUMBER}"
                 }
@@ -111,7 +143,19 @@ pipeline {
     post {
         always {
             // Test image is only needed during the build; keep the runtime image for local use.
-            sh 'if [ -n "${TEST_IMAGE:-}" ]; then docker image rm -f "$TEST_IMAGE" >/dev/null 2>&1 || true; fi'
+            // Guarded: if the agent was never allocated (no workspace) or the build stopped before
+            // the test image was named, skip the shell step. Cleanup errors never change the result.
+            script {
+                if (env.WORKSPACE && env.TEST_IMAGE) {
+                    try {
+                        sh 'docker image rm -f "$TEST_IMAGE" >/dev/null 2>&1 || true'
+                    } catch (err) {
+                        echo "Cleanup skipped: ${err}"
+                    }
+                } else {
+                    echo 'Cleanup skipped: no workspace or no test image for this build.'
+                }
+            }
         }
         success {
             echo "SUCCESS: ${env.BACKEND_IMAGE}:${env.IMAGE_TAG} built" + (params.PUSH_IMAGE ? ' and pushed to Docker Hub.' : ' (push disabled: PUSH_IMAGE=false).')
