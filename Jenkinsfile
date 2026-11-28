@@ -128,12 +128,15 @@ pipeline {
                     // Windows credential store (shared with Docker Desktop). A per-build config keeps the
                     // token out of it and is deleted afterwards.
                     sh '''
+                        set +x  # stop echoing commands, so nothing involving the token is written to the log
                         set -eu
                         export DOCKER_CONFIG="$WORKSPACE@tmp/docker-config"
                         rm -rf "$DOCKER_CONFIG" && mkdir -p "$DOCKER_CONFIG"
                         trap 'docker logout >/dev/null 2>&1 || true; rm -rf "$DOCKER_CONFIG"' EXIT
                         printf '%s' "$DOCKERHUB_TOKEN" | docker login --username "$DOCKERHUB_USER" --password-stdin
                         docker push "$BACKEND_IMAGE:$IMAGE_TAG"
+                        # Read the manifest back from Docker Hub: proves the tag is published (fails the stage if not)
+                        docker buildx imagetools inspect "$BACKEND_IMAGE:$IMAGE_TAG"
                     '''
                 }
             }
