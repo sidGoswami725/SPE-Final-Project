@@ -1,0 +1,22 @@
+# Normalise line endings: the repo is edited on Windows, macOS and Linux,
+# but shell scripts, Dockerfiles and YAML are executed inside Linux containers/WSL.
+* text=auto eol=lf
+
+# Windows-only scripts keep CRLF
+*.bat  text eol=crlf
+*.cmd  text eol=crlf
+*.ps1  text eol=crlf
+
+# Binary files — never touch line endings or attempt diffs
+*.pdf     binary
+*.png     binary
+*.jpg     binary
+*.jpeg    binary
+*.gif     binary
+*.ico     binary
+*.zip     binary
+*.gz      binary
+*.parquet binary
+*.joblib  binary
+*.pkl     binary
+*.ubj     binary

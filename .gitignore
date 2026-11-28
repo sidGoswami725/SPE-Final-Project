@@ -1,0 +1,91 @@
+# ---------------------------------------------------------------
+# Secrets — NEVER commit these. Use Vault / Jenkins credentials.
+# ---------------------------------------------------------------
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+*.p12
+*.token
+vault-init*.json
+unseal-keys*
+kubeconfig*
+.vault-token
+
+# ---------------------------------------------------------------
+# Data — raw Cricsheet data lives on the training machine only.
+# Only the manifest, small fixtures and the frozen eval set are tracked.
+# ---------------------------------------------------------------
+data/raw/
+data/interim/
+data/processed/
+*.zip
+
+# ---------------------------------------------------------------
+# Model artifacts — only versioned bundles under models/ are tracked.
+# ---------------------------------------------------------------
+*.joblib
+*.pkl
+!models/**/*.joblib
+!models/**/*.pkl
+mlruns/
+ml/outputs/
+
+# ---------------------------------------------------------------
+# Python
+# ---------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+env/
+.python-env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+.ipynb_checkpoints/
+
+# ---------------------------------------------------------------
+# Node / frontend
+# ---------------------------------------------------------------
+node_modules/
+frontend/dist/
+.vite/
+npm-debug.log*
+
+# ---------------------------------------------------------------
+# Ansible
+# ---------------------------------------------------------------
+*.retry
+ansible/.ansible/
+
+# ---------------------------------------------------------------
+# Editors / OS
+# ---------------------------------------------------------------
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Claude Code local settings
+.claude/settings.local.json
+
+# ---------------------------------------------------------------
+# Course material (not ours to redistribute in a public repo)
+# ---------------------------------------------------------------
+FinalProjectGuidelinesAndEvaluationCriteria.pdf
+
+# Logs
+*.log
+logs/
