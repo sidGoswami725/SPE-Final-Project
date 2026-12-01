@@ -7,6 +7,10 @@
 k8s_context: docker-desktop
 k8s_kubeconfig: "{{ lookup('ansible.builtin.env', 'HOME') }}/.kube/config"
 
+# Namespace for all application resources, and the version-controlled manifest templates (repo k8s/).
+k8s_namespace: ipl
+k8s_manifest_dir: "{{ playbook_dir }}/../../k8s"
+
 # Image published by the Jenkins pipeline (public Docker Hub repository, commit-SHA tags).
 app_image_repository: sidgoswami725/ipl-backend
 dockerhub_api_url: https://hub.docker.com/v2

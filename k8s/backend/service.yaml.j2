@@ -1,0 +1,22 @@
+# Backend Service. Rendered and applied by the Ansible app_deploy role.
+# On Docker Desktop, type LoadBalancer is published on the Windows host at localhost:<port>.
+# No version label here, so the Service is unchanged by ordinary image deployments.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ app_name }}
+  namespace: {{ k8s_namespace }}
+  labels:
+    app.kubernetes.io/name: {{ app_name }}
+    app.kubernetes.io/component: {{ app_component }}
+    app.kubernetes.io/part-of: ipl-win-predictor
+    app.kubernetes.io/managed-by: ansible
+spec:
+  type: {{ app_service_type }}
+  selector:
+    app.kubernetes.io/name: {{ app_name }}
+  ports:
+    - name: http
+      port: {{ app_service_port }}
+      targetPort: http
+      protocol: TCP

@@ -1,0 +1,63 @@
+---
+# Renders the component's manifest templates for one specific image tag and applies them.
+# Idempotent: re-running with the same inputs changes nothing.
+#
+# app_skip_dry_run is a lazily evaluated helper: true only in --check mode when the namespace is absent.
+
+- name: App | Require an explicit commit-SHA image tag
+  ansible.builtin.assert:
+    that:
+      - app_image_tag is defined
+      - app_image_tag is string
+      - app_image_tag is match('^[0-9a-f]{12}$')
+    fail_msg: >-
+      DEPLOY FAILED: app_image_tag must be the 12-character commit SHA of a published image
+      (e.g. -e app_image_tag=36fb63f7b6fa). There is no default and no 'latest'.
+    quiet: true
+
+- name: App | Record why this revision exists (shown by kubectl rollout history)
+  ansible.builtin.set_fact:
+    app_change_cause: >-
+      {{ ('Jenkins build #' ~ app_build_number) if (app_build_number | string) is match('^[0-9]+$')
+         else ('Deploy (' ~ app_build_number ~ ')') }}, commit {{ app_image_tag }}
+
+# A --check dry run is validated by the API server, which rejects namespaced objects whose namespace
+# does not exist yet. On the very first deployment the namespace is itself only dry-run, so skip
+# (and say so) instead of failing. Real runs are unaffected.
+- name: App | Check mode - does the namespace already exist?
+  kubernetes.core.k8s_info:
+    kind: Namespace
+    name: "{{ k8s_namespace }}"
+    kubeconfig: "{{ k8s_kubeconfig }}"
+    context: "{{ k8s_context }}"
+  register: app_namespace_info
+  when: ansible_check_mode
+
+- name: App | Check mode - explain why the dry run of namespaced objects is skipped
+  ansible.builtin.debug:
+    msg: >-
+      CHECK MODE: namespace '{{ k8s_namespace }}' does not exist yet, so the API server cannot dry-run
+      {{ app_manifests | join(', ') }}. A real run would create them. After the first deployment,
+      --check --diff validates and diffs them fully.
+  when: app_skip_dry_run | bool
+
+- name: App | Apply manifests
+  when: not (app_skip_dry_run | bool)
+  kubernetes.core.k8s:
+    state: present
+    apply: true
+    definition: "{{ lookup('ansible.builtin.template', k8s_manifest_dir ~ '/' ~ app_manifest_subdir ~ '/' ~ item) }}"
+    kubeconfig: "{{ k8s_kubeconfig }}"
+    context: "{{ k8s_context }}"
+    wait: "{{ app_deploy_wait and item is match('deployment') }}"
+    wait_timeout: "{{ app_deploy_wait_timeout }}"
+  loop: "{{ app_manifests }}"
+  register: app_apply
+
+- name: App | Report
+  when: not (app_skip_dry_run | bool)
+  ansible.builtin.debug:
+    msg:
+      - "Deployed {{ app_image_repository }}:{{ app_image_tag }} to namespace '{{ k8s_namespace }}'{{ ' (check mode: nothing applied)' if ansible_check_mode else '' }}"
+      - "Change cause: {{ app_change_cause }}"
+      - "{{ app_apply.results | map(attribute='item') | zip(app_apply.results | map(attribute='changed')) | map('join', ': changed=') | list }}"

@@ -1,0 +1,21 @@
+---
+# Deploy one published, commit-SHA-tagged backend image to Docker Desktop Kubernetes.
+#
+# Run from WSL as the Jenkins agent user, with the virtualenv's ansible-playbook and an explicit config:
+#   ANSIBLE_CONFIG=ansible/ansible.cfg \
+#     /root/.venvs/spe-ansible/bin/ansible-playbook ansible/playbooks/deploy.yml \
+#     -e app_image_tag=<12-character commit SHA> [-e app_build_number=<Jenkins BUILD_NUMBER>] \
+#     [--check --diff]   # dry run: validates against the API server, changes nothing
+#
+# Order: read-only preflight (fails before any change) -> namespace -> backend Service + Deployment.
+
+- name: Deploy the IPL backend to Kubernetes
+  hosts: localhost
+  gather_facts: false
+
+  roles:
+    - role: k8s_preflight
+      vars:
+        preflight_require_image_tag: true
+    - role: k8s_namespace
+    - role: app_deploy

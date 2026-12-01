@@ -1,0 +1,13 @@
+# Namespace for the IPL Win Predictor application.
+# Rendered and applied by the Ansible k8s_namespace role.
+# Pod Security Admission "restricted" rejects pods that run as root, allow privilege escalation
+# or keep Linux capabilities.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ k8s_namespace }}
+  labels:
+    app.kubernetes.io/part-of: ipl-win-predictor
+    app.kubernetes.io/managed-by: ansible
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest

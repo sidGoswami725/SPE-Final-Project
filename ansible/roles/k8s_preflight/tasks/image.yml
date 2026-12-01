@@ -2,6 +2,15 @@
 # Only images that the pipeline has actually published may be deployed. Uses the public Docker Hub
 # API (the repository is public), so no credentials are involved.
 
+- name: Image | Require a tag when deploying
+  ansible.builtin.fail:
+    msg: >-
+      PREFLIGHT FAILED: no image tag given. Deployments must name the exact published image:
+      -e app_image_tag=<12-character commit SHA>. There is no default and no 'latest'.
+  when:
+    - preflight_require_image_tag | bool
+    - preflight_image_tag | length == 0
+
 - name: Image | Skip when no tag was requested
   ansible.builtin.set_fact:
     preflight_image_summary: "not checked (no app_image_tag given)"
@@ -28,6 +37,7 @@
             status_code: [200, 404]
             timeout: "{{ preflight_dockerhub_timeout }}"
           register: preflight_dockerhub_tag
+          check_mode: false  # read-only GET; must also run during --check dry runs
       rescue:
         - name: Image | Fail when Docker Hub cannot be queried
           ansible.builtin.fail:

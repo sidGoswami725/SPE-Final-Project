@@ -1,0 +1,4 @@
+---
+# Internal helper (not meant to be overridden): true only in --check mode when the target namespace
+# does not exist yet, because the API server cannot dry-run namespaced objects in that case.
+app_skip_dry_run: "{{ ansible_check_mode and (app_namespace_info.resources | default([]) | length == 0) }}"

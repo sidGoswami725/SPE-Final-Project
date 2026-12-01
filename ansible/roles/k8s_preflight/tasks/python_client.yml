@@ -11,6 +11,7 @@
   register: preflight_client_check
   changed_when: false
   failed_when: false
+  check_mode: false  # read-only; must also run during --check dry runs
 
 - name: Python client | Fail with guidance when the library is missing
   ansible.builtin.fail:
