@@ -6,6 +6,7 @@ shared feature library and a trained model are available.
 """
 
 import os
+import socket
 
 from fastapi import FastAPI
 
@@ -30,9 +31,14 @@ def version() -> dict:
     GIT_COMMIT and BUILD_TIME are baked into the image at build time by the CI
     pipeline. They are read per request so they always reflect the container's
     environment (and so tests can override them).
+
+    `instance` is the hostname of the container that served the request. In
+    Kubernetes that is the pod name, so responses show which replica answered,
+    e.g. while a rolling update moves traffic from old pods to new ones.
     """
     return {
         "service": SERVICE_NAME,
         "git_commit": os.getenv("GIT_COMMIT", "unknown"),
         "build_time": os.getenv("BUILD_TIME", "unknown"),
+        "instance": socket.gethostname(),
     }
