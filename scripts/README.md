@@ -11,6 +11,33 @@ they only send HTTP requests or run `kubectl get`.
 Both exit with status `0` on success (no failed requests / limits held) and `1` otherwise, so they can
 also be used in automation.
 
+Tests for the probe (standard library only, uses a local test HTTP server):
+`python3 -m unittest discover -s scripts/tests -v`
+
+## Keep-alive clients and `--retry-reused`
+
+`--mode keepalive` sends every request over one persistent connection. When a pod is shut down during
+a rolling update it closes its idle keep-alive connections, so the next request on such a connection
+can fail with no HTTP response (`RemoteDisconnected`). Browsers and most HTTP client libraries retry an
+idempotent request once on a new connection in that case.
+
+`--retry-reused` (keepalive mode only) measures that client behaviour without hiding anything:
+
+- Only a failure **without any HTTP response** on a **reused** connection is retried, once, on a fresh
+  connection. HTTP error responses and failures on fresh connections are never retried.
+- The original attempt stays recorded as failed: `failed`, `succeeded`, the CSV `ok` column and the
+  exit status all describe first attempts only, exactly as without the option.
+- A separate `retry` section reports initial failures, retries attempted, retries recovered, final
+  unrecovered failures, and the longest gap between successful responses counting recovered retries.
+
+Output additions, only when `--retry-reused` is given (everything else is unchanged):
+
+| Output | Addition |
+|---|---|
+| CSV | Columns appended after the original seven: `reused`, `retried`, `retry_ok`, `retry_status`, `retry_latency_ms`, `retry_git_commit`, `retry_instance`, `retry_error` |
+| `--summary-json` | Key `retry`: `enabled`, `initial_failures`, `retries_attempted`, `retries_recovered`, `final_unrecovered_failures`, `max_gap_between_final_successes_s`, `max_gap_final_started_at`, `retried_requests` (one entry per retried request) |
+| Console | `RETRY` lines after each retried failure, and `Retry (reused)` lines in the summary |
+
 ## Demonstrating a zero-downtime rolling update
 
 Use three WSL terminals (as the Jenkins agent user, `root`), from the repository root.
@@ -22,8 +49,10 @@ Use three WSL terminals (as the Jenkins agent user, `root`), from the repository
 2. **Send traffic** through the Service's published address:
    ```bash
    python3 scripts/rollout_probe.py --duration 150 --csv /tmp/rollout-probe.csv
-   # long-lived client variant:
+   # long-lived client variant, raw:
    python3 scripts/rollout_probe.py --mode keepalive --duration 150
+   # long-lived client variant that retries like a browser (original failures still reported):
+   python3 scripts/rollout_probe.py --mode keepalive --retry-reused --duration 150
    ```
 3. **Deploy the new, already published image** (wait ~20 s after starting the probe):
    ```bash
