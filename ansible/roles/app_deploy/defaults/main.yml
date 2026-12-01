@@ -30,6 +30,12 @@ app_readiness_path: "{{ app_health_path }}"
 # rollout_verify_timeout so the Deployment reports ProgressDeadlineExceeded before Ansible gives up.
 app_progress_deadline_seconds: 120
 
+# Pod shutdown: Kubernetes waits app_prestop_sleep_seconds (while the pod leaves the Service endpoints)
+# before sending SIGTERM; the whole shutdown must finish within the termination grace period, so keep
+# the grace period well above the sleep (it also covers uvicorn finishing in-flight requests).
+app_prestop_sleep_seconds: 5
+app_termination_grace_period_seconds: 30
+
 app_service_type: LoadBalancer
 app_service_port: 8000
 

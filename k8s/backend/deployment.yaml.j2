@@ -37,6 +37,8 @@ spec:
         app.kubernetes.io/version: "{{ app_image_tag }}"
     spec:
       automountServiceAccountToken: false
+      # Must cover the preStop delay plus the app's graceful shutdown.
+      terminationGracePeriodSeconds: {{ app_termination_grace_period_seconds }}
       securityContext:
         runAsNonRoot: true
         runAsUser: {{ app_run_as_user }}
@@ -67,6 +69,13 @@ spec:
             periodSeconds: 10
             timeoutSeconds: 2
             failureThreshold: 3
+          lifecycle:
+            # On termination the pod is removed from the Service endpoints while this delay runs, so the
+            # app keeps serving until routing has stopped sending it new requests; only then is it
+            # sent SIGTERM. Uses the built-in Kubernetes sleep action (no process in the container).
+            preStop:
+              sleep:
+                seconds: {{ app_prestop_sleep_seconds }}
           resources:
             requests:
               cpu: {{ app_cpu_request }}
