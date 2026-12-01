@@ -1,0 +1,22 @@
+---
+# Read-only check that the backend currently running in Kubernetes is the expected version.
+# Makes no changes to the cluster.
+#
+# Run from WSL as the Jenkins agent user, with the virtualenv's ansible-playbook and an explicit config:
+#   ANSIBLE_CONFIG=ansible/ansible.cfg \
+#     /root/.venvs/spe-ansible/bin/ansible-playbook ansible/playbooks/verify-deployment.yml \
+#     -e app_image_tag=<12-character commit SHA that should be running>
+
+- name: Verify the deployed backend version (read-only)
+  hosts: localhost
+  gather_facts: false
+
+  # Same component settings that deploy.yml uses (names, ports, image repository).
+  vars_files:
+    - ../roles/app_deploy/defaults/main.yml
+
+  roles:
+    - role: k8s_preflight
+      vars:
+        preflight_require_image_tag: true
+    - role: rollout_verify

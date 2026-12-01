@@ -7,7 +7,8 @@
 #     -e app_image_tag=<12-character commit SHA> [-e app_build_number=<Jenkins BUILD_NUMBER>] \
 #     [--check --diff]   # dry run: validates against the API server, changes nothing
 #
-# Order: read-only preflight (fails before any change) -> namespace -> backend Service + Deployment.
+# Order: read-only preflight (fails before any change) -> namespace -> backend Service + Deployment
+#        -> wait for the rollout and verify the running version (fails clearly if the rollout stalls).
 
 - name: Deploy the IPL backend to Kubernetes
   hosts: localhost
@@ -19,3 +20,4 @@
         preflight_require_image_tag: true
     - role: k8s_namespace
     - role: app_deploy
+    - role: rollout_verify

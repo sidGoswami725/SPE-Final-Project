@@ -1,0 +1,19 @@
+---
+# Internal helpers (not meant to be overridden). They are evaluated lazily, so they always reflect the
+# most recent result registered in rv_deploy.
+rv_deployment: "{{ rv_deploy.resources | default([]) | first | default({}) }}"
+rv_status: "{{ rv_deployment.status | default({}) }}"
+rv_desired: "{{ rv_deployment.spec.replicas | default(0) | int }}"
+rv_progressing_reason: >-
+  {{ rv_status.conditions | default([]) | selectattr('type', 'equalto', 'Progressing')
+     | map(attribute='reason') | first | default('') }}
+rv_complete: >-
+  {{ (rv_deployment | length > 0)
+     and (rv_status.observedGeneration | default(0) | int) >= (rv_deployment.metadata.generation | int)
+     and (rv_status.updatedReplicas | default(0) | int) == (rv_desired | int)
+     and (rv_status.readyReplicas | default(0) | int) == (rv_desired | int)
+     and (rv_status.availableReplicas | default(0) | int) == (rv_desired | int)
+     and (rv_status.replicas | default(0) | int) == (rv_desired | int) }}
+rv_expected_image: "{{ rollout_verify_image_repository }}:{{ rollout_verify_expected_tag }}"
+rv_proxy_base: >-
+  /api/v1/namespaces/{{ k8s_namespace }}/services/{{ rollout_verify_service }}:{{ rollout_verify_service_port }}/proxy

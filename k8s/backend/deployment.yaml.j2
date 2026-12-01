@@ -18,6 +18,8 @@ spec:
   replicas: {{ app_replicas }}
   revisionHistoryLimit: 10
   minReadySeconds: 5
+  # A rollout that makes no progress for this long is marked failed (ProgressDeadlineExceeded).
+  progressDeadlineSeconds: {{ app_progress_deadline_seconds }}
   strategy:
     type: RollingUpdate
     rollingUpdate:
@@ -51,7 +53,7 @@ spec:
               protocol: TCP
           readinessProbe:
             httpGet:
-              path: {{ app_health_path }}
+              path: {{ app_readiness_path }}
               port: http
             initialDelaySeconds: 2
             periodSeconds: 5

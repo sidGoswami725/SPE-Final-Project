@@ -1,0 +1,28 @@
+---
+# Read-only verification that a Deployment finished rolling out to the expected image and that the
+# application answers with the expected commit. Used by deploy.yml (after app_deploy) and by
+# verify-deployment.yml. Defaults follow the app_deploy variables of the component being verified.
+
+# 12-character commit SHA that must be running. Required.
+rollout_verify_expected_tag: "{{ app_image_tag | default('') }}"
+rollout_verify_image_repository: "{{ app_image_repository }}"
+
+rollout_verify_deployment: "{{ app_name }}"
+rollout_verify_pod_selector: "app.kubernetes.io/name={{ app_name }}"
+rollout_verify_service: "{{ app_name }}"
+rollout_verify_service_port: http
+
+# How long to wait for the rollout to finish, polling every rollout_verify_poll_interval seconds.
+# Waiting stops early if Kubernetes reports ProgressDeadlineExceeded.
+rollout_verify_timeout: 180
+rollout_verify_poll_interval: 3
+
+# Number of /version requests sent through the Kubernetes API service proxy. Each request may reach a
+# different pod, so several samples check every replica serves the expected commit.
+rollout_verify_samples: 6
+
+# External address of the Service (Docker Desktop publishes LoadBalancer services on localhost).
+# Set to "" to skip the external check.
+rollout_verify_public_url: "http://localhost:{{ app_service_port }}"
+
+rollout_verify_kubectl: kubectl
