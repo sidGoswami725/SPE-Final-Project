@@ -11,7 +11,8 @@ they only send HTTP requests or run `kubectl get`.
 Both exit with status `0` on success (no failed requests / limits held) and `1` otherwise, so they can
 also be used in automation.
 
-Tests for the probe (standard library only, uses a local test HTTP server):
+Tests for both scripts (standard library only; the probe tests use a local test HTTP server, the
+watcher tests use a fake `kubectl` and need bash, so run them in WSL):
 `python3 -m unittest discover -s scripts/tests -v`
 
 ## Keep-alive clients and `--retry-reused`

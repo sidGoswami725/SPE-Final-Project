@@ -109,9 +109,14 @@ echo "Samples          : $samples (kubectl errors: $errors), from $START_UTC for
 echo "Min Ready pods   : ${min_ready:-n/a} (limit >= $MIN_READY)"
 echo "Max running pods : $max_active (limit <= $MAX_PODS)"
 echo "ReplicaSet events during the run:"
+# Core events usually set lastTimestamp and leave eventTime null (newer ones may do the opposite), and
+# jsonpath prints a JSON null as the text "null". Emit both fields and use the first real one; events
+# without any timestamp are skipped.
 "${K[@]}" get events --field-selector "involvedObject.kind=Deployment,involvedObject.name=$DEPLOYMENT" \
-  -o jsonpath='{range .items[*]}{.lastTimestamp}{.eventTime}{"\t"}{.reason}{"\t"}{.message}{"\n"}{end}' 2>/dev/null \
-  | awk -F'\t' -v start="$START_UTC" 'substr($1,1,19) >= substr(start,1,19) {print "  " $0}' | sort
+  -o jsonpath='{range .items[*]}{.lastTimestamp}{"\t"}{.eventTime}{"\t"}{.reason}{"\t"}{.message}{"\n"}{end}' 2>/dev/null \
+  | awk -F'\t' -v start="$START_UTC" '
+      { t = ($1 != "" && $1 != "null") ? $1 : (($2 != "" && $2 != "null") ? $2 : "") }
+      t != "" && substr(t,1,19) >= substr(start,1,19) { print "  " t "\t" $3 "\t" $4 }' | sort
 if [[ $samples -eq 0 ]]; then
   echo "RESULT           : NO SAMPLES"; exit 1
 elif [[ $violations -eq 0 ]]; then
