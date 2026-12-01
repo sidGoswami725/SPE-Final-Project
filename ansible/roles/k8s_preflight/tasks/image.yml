@@ -1,0 +1,63 @@
+---
+# Only images that the pipeline has actually published may be deployed. Uses the public Docker Hub
+# API (the repository is public), so no credentials are involved.
+
+- name: Image | Skip when no tag was requested
+  ansible.builtin.set_fact:
+    preflight_image_summary: "not checked (no app_image_tag given)"
+  when: preflight_image_tag | length == 0
+
+- name: Image | Verify the published image
+  when: preflight_image_tag | length > 0
+  block:
+    - name: Image | Require a 12-character commit-SHA tag
+      ansible.builtin.assert:
+        that:
+          - preflight_image_tag is match('^[0-9a-f]{12}$')
+        fail_msg: >-
+          PREFLIGHT FAILED: image tag '{{ preflight_image_tag }}' is not a 12-character lowercase commit SHA.
+          The pipeline only publishes commit-SHA tags (there is no 'latest').
+        quiet: true
+
+    - name: Image | Look up the tag on Docker Hub
+      block:
+        - name: Image | Query the Docker Hub API
+          ansible.builtin.uri:
+            url: "{{ dockerhub_api_url }}/repositories/{{ app_image_repository }}/tags/{{ preflight_image_tag }}"
+            method: GET
+            status_code: [200, 404]
+            timeout: "{{ preflight_dockerhub_timeout }}"
+          register: preflight_dockerhub_tag
+      rescue:
+        - name: Image | Fail when Docker Hub cannot be queried
+          ansible.builtin.fail:
+            msg: >-
+              PREFLIGHT FAILED: could not query Docker Hub for {{ app_image_repository }}:{{ preflight_image_tag }}
+              ({{ ansible_failed_result.msg | default('unknown error') | truncate(200) }}). Check network access
+              to hub.docker.com.
+
+    - name: Image | Fail when the tag is not published
+      ansible.builtin.fail:
+        msg: >-
+          PREFLIGHT FAILED: image {{ app_image_repository }}:{{ preflight_image_tag }} does not exist on
+          Docker Hub. Publish it first by running the Jenkins job with PUSH_IMAGE=true for commit
+          {{ preflight_image_tag }}.
+      when: preflight_dockerhub_tag.status == 404
+
+    - name: Image | Require a linux/amd64 image for the cluster node
+      ansible.builtin.assert:
+        that:
+          - "'amd64' in preflight_image_archs"
+        fail_msg: >-
+          PREFLIGHT FAILED: {{ app_image_repository }}:{{ preflight_image_tag }} has no linux/amd64 image
+          (found: {{ preflight_image_archs | join(', ') or 'none' }}). Deployment images are built by Jenkins on amd64.
+        quiet: true
+      vars:
+        preflight_image_archs: "{{ preflight_dockerhub_tag.json.images | default([]) | map(attribute='architecture') | list }}"
+
+    - name: Image | Record the published image
+      ansible.builtin.set_fact:
+        preflight_image_summary: >-
+          {{ app_image_repository }}:{{ preflight_image_tag }} published
+          (pushed {{ preflight_dockerhub_tag.json.tag_last_pushed | default('?') }},
+          digest {{ preflight_dockerhub_tag.json.digest | default('?') }})

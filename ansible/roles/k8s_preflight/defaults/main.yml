@@ -1,0 +1,12 @@
+---
+# Image tag to verify on Docker Hub. Empty means "skip the image check" (cluster-only verification).
+# Deployments always pass the 12-character commit SHA they are about to deploy.
+preflight_image_tag: "{{ app_image_tag | default('') }}"
+
+# Metrics API (metrics-server) check: "off" | "warn" | "required".
+# Off by default so ordinary deployments never fail just because metrics are briefly unavailable.
+# The HPA milestone will use "required".
+preflight_metrics_api: "off"
+
+# Seconds to wait for the Docker Hub API.
+preflight_dockerhub_timeout: 15

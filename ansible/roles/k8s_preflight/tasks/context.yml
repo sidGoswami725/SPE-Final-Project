@@ -1,0 +1,49 @@
+---
+# Guard against deploying to the wrong cluster: the kubeconfig's active context must be k8s_context.
+# (Every Kubernetes module call is also pinned to k8s_context explicitly.)
+
+- name: Context | Check that the kubeconfig exists
+  ansible.builtin.stat:
+    path: "{{ k8s_kubeconfig }}"
+  register: preflight_kubeconfig_stat
+
+- name: Context | Fail when the kubeconfig is missing
+  ansible.builtin.fail:
+    msg: >-
+      PREFLIGHT FAILED: no kubeconfig at {{ k8s_kubeconfig }}. Enable Kubernetes in Docker Desktop and
+      check that 'kubectl get nodes' works for this user, or set k8s_kubeconfig.
+  when: not preflight_kubeconfig_stat.stat.exists
+
+- name: Context | Read the kubeconfig
+  ansible.builtin.slurp:
+    src: "{{ k8s_kubeconfig }}"
+  register: preflight_kubeconfig_raw
+  no_log: true  # the kubeconfig contains client certificates and keys
+
+- name: Context | Extract the active and available context names
+  ansible.builtin.set_fact:
+    preflight_current_context: "{{ preflight_kubeconfig_doc['current-context'] | default('') }}"
+    preflight_available_contexts: "{{ preflight_kubeconfig_doc.contexts | default([]) | map(attribute='name') | list }}"
+  vars:
+    preflight_kubeconfig_doc: "{{ preflight_kubeconfig_raw.content | b64decode | from_yaml }}"
+
+- name: Context | Require the expected context to exist
+  ansible.builtin.assert:
+    that:
+      - k8s_context in preflight_available_contexts
+    fail_msg: >-
+      PREFLIGHT FAILED: context '{{ k8s_context }}' does not exist in {{ k8s_kubeconfig }}
+      (available: {{ preflight_available_contexts | join(', ') or 'none' }}). Enable Kubernetes in Docker
+      Desktop, or correct k8s_context in ansible/inventory/group_vars/all.yml.
+    quiet: true
+
+- name: Context | Require the expected context to be active
+  ansible.builtin.assert:
+    that:
+      - preflight_current_context == k8s_context
+    fail_msg: >-
+      PREFLIGHT FAILED: the active Kubernetes context is '{{ preflight_current_context }}', but deployments
+      are only allowed to '{{ k8s_context }}'. Contexts in {{ k8s_kubeconfig }}:
+      {{ preflight_available_contexts | join(', ') or 'none' }}.
+      Switch with: kubectl config use-context {{ k8s_context }}
+    success_msg: "Active context is '{{ k8s_context }}'"

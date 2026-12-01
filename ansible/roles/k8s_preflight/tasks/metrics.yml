@@ -1,0 +1,58 @@
+---
+# metrics-server is needed for the HPA milestone, not for ordinary deployments, so this check is
+# controlled by preflight_metrics_api: "off" (default) | "warn" | "required".
+
+- name: Metrics | Validate the check mode
+  ansible.builtin.assert:
+    that:
+      - preflight_metrics_api in ['off', 'warn', 'required']
+    fail_msg: "preflight_metrics_api must be 'off', 'warn' or 'required' (got '{{ preflight_metrics_api }}')."
+    quiet: true
+
+- name: Metrics | Skip when disabled
+  ansible.builtin.set_fact:
+    preflight_metrics_summary: "not checked (preflight_metrics_api=off)"
+  when: preflight_metrics_api == 'off'
+
+- name: Metrics | Check the metrics API
+  when: preflight_metrics_api != 'off'
+  block:
+    - name: Metrics | Read the metrics APIService (read-only)
+      kubernetes.core.k8s_info:
+        api_version: apiregistration.k8s.io/v1
+        kind: APIService
+        name: v1beta1.metrics.k8s.io
+        kubeconfig: "{{ k8s_kubeconfig }}"
+        context: "{{ k8s_context }}"
+      register: preflight_metrics_apiservice
+      failed_when: false
+
+    - name: Metrics | Determine availability
+      ansible.builtin.set_fact:
+        preflight_metrics_available: >-
+          {{ ((preflight_metrics_apiservice.resources | default([]) | first | default({}))
+              .get('status', {}).get('conditions', [])
+              | selectattr('type', 'equalto', 'Available')
+              | map(attribute='status') | first | default('False')) == 'True' }}
+
+    - name: Metrics | Fail when the metrics API is required but unavailable
+      ansible.builtin.fail:
+        msg: >-
+          PREFLIGHT FAILED: the metrics API (v1beta1.metrics.k8s.io) is not available, but it is required
+          (preflight_metrics_api=required). Check: kubectl -n kube-system get deploy metrics-server
+      when:
+        - preflight_metrics_api == 'required'
+        - not preflight_metrics_available | bool
+
+    - name: Metrics | Warn when the metrics API is unavailable
+      ansible.builtin.debug:
+        msg: >-
+          WARNING: the metrics API (v1beta1.metrics.k8s.io) is not available. Deployments still work, but
+          HPA autoscaling will not. Check: kubectl -n kube-system get deploy metrics-server
+      when:
+        - preflight_metrics_api == 'warn'
+        - not preflight_metrics_available | bool
+
+    - name: Metrics | Record the result
+      ansible.builtin.set_fact:
+        preflight_metrics_summary: "{{ 'available' if preflight_metrics_available | bool else 'NOT available (' ~ preflight_metrics_api ~ ')' }}"

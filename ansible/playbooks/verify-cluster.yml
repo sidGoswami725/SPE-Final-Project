@@ -1,24 +1,20 @@
 ---
-- name: Verify Kubernetes connectivity through Ansible
+# Read-only verification of the local Kubernetes deployment environment.
+# Makes no changes to the cluster.
+#
+# Run from WSL as the Jenkins agent user, with the virtualenv's ansible-playbook and an explicit config:
+#   ANSIBLE_CONFIG=ansible/ansible.cfg \
+#     /root/.venvs/spe-ansible/bin/ansible-playbook ansible/playbooks/verify-cluster.yml \
+#     [-e app_image_tag=<12-character commit SHA>]
+#
+# Without app_image_tag only the cluster is checked. The metrics API is reported as a warning here;
+# it is not required for ordinary deployments.
 
+- name: Verify the Kubernetes deployment environment (read-only)
   hosts: localhost
-  connection: local
   gather_facts: false
 
-  tasks:
-
-    - name: Retrieve Kubernetes nodes
-      kubernetes.core.k8s_info:
-        api_version: v1
-        kind: Node
-        kubeconfig: "{{ lookup('env', 'HOME') }}/.kube/config"
-      register: cluster_nodes
-
-    - name: Display connected Kubernetes nodes
-      debug:
-        msg: >-
-          Successfully connected to Kubernetes.
-          Nodes:
-          {{ cluster_nodes.resources
-             | map(attribute='metadata.name')
-             | list }}
+  roles:
+    - role: k8s_preflight
+      vars:
+        preflight_metrics_api: warn

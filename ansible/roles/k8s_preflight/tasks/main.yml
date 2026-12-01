@@ -1,0 +1,29 @@
+---
+# Read-only checks that must pass before anything is deployed. Nothing here creates, changes or
+# deletes Kubernetes resources: only kubernetes.core.k8s_info (read), a local file read and an
+# HTTP GET to the public Docker Hub API are used.
+
+- name: Check the Kubernetes Python client
+  ansible.builtin.import_tasks: python_client.yml
+
+- name: Check the Kubernetes context
+  ansible.builtin.import_tasks: context.yml
+
+- name: Check the Kubernetes nodes
+  ansible.builtin.import_tasks: nodes.yml
+
+- name: Check the requested image on Docker Hub
+  ansible.builtin.import_tasks: image.yml
+
+- name: Check the metrics API (optional)
+  ansible.builtin.import_tasks: metrics.yml
+
+- name: Preflight summary
+  ansible.builtin.debug:
+    msg:
+      - "PREFLIGHT PASSED"
+      - "Kubernetes client : {{ preflight_client_version }} ({{ preflight_client_python }})"
+      - "Context           : {{ k8s_context }} (active)"
+      - "Nodes Ready       : {{ preflight_node_ready.keys() | join(', ') }}"
+      - "Image             : {{ preflight_image_summary }}"
+      - "Metrics API       : {{ preflight_metrics_summary }}"

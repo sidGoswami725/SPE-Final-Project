@@ -1,0 +1,16 @@
+---
+# Environment configuration for deployments to the local Docker Desktop Kubernetes cluster.
+# No secrets belong in this file.
+
+# Kubernetes target. Every Kubernetes module call is pinned to this context, and preflight refuses
+# to continue if the kubeconfig's active context is anything else.
+k8s_context: docker-desktop
+k8s_kubeconfig: "{{ lookup('ansible.builtin.env', 'HOME') }}/.kube/config"
+
+# Image published by the Jenkins pipeline (public Docker Hub repository, commit-SHA tags).
+app_image_repository: sidgoswami725/ipl-backend
+dockerhub_api_url: https://hub.docker.com/v2
+
+# Virtualenv that provides ansible-playbook together with the Python `kubernetes` library.
+# Only used to produce a helpful error message when the wrong Ansible is run.
+project_ansible_venv: /root/.venvs/spe-ansible
