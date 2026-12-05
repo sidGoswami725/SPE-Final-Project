@@ -1,0 +1,65 @@
+# M4 experiment: Logistic Regression vs XGBoost on the M3 chase states (feature version 2).
+# Read by ml/train_models.py and ml/evaluate_test.py. Changing this file defines a new experiment.
+
+experiment: m4
+seed: 20261205                      # one seed for every random component (XGBoost, quantile scaler, bootstrap)
+data_dir: data/processed/states-v2  # M3 build; its manifest checksums are recorded with the run
+output_dir: ml/outputs/m4           # gitignored: models, search results, predictions, logs
+
+# Model selection uses the 2023 validation split only. Test (2024-2025) is evaluated once afterwards by
+# ml/evaluate_test.py; the 2026 hold-out is never read in M4.
+selection:
+  metric: log_loss                  # contract primary metric, match-weighted (section 1 "Metrics")
+  view: match_weighted
+
+# Training-weight experiment, searched as a hyper-parameter for both algorithms:
+#   state:          every training state has weight 1
+#   match_balanced: every training match has the same total weight; a state's weight is
+#                   (training states / training matches) / (states in its match), so the mean weight is 1
+weighting: [state, match_balanced]
+
+logistic_regression:
+  # inverse L2 regularisation strength. A first grid (0.001-100) chose its edge, 0.001; refined around it.
+  # Strong shrinkage mainly tames required_run_rate's heavy tail and team/venue one-hot coefficients.
+  C: [0.0001, 0.0003, 0.001, 0.003, 0.01, 0.1, 1.0, 10.0]
+  scaler: [standard, quantile]              # numeric scaling: StandardScaler, or QuantileTransformer
+                                            # (normal output; monotone, no caps) for the skewed run rates
+  quantiles: 1000
+  max_iter: 10000
+
+xgboost:
+  # Each match contributes ~116 strongly correlated states, so small leaves memorise matches: a first
+  # validation fit (depth 7, min_child_weight 1, 800 trees) scored match-weighted log-loss 0.78 vs 0.55 for
+  # Logistic Regression. The grid therefore favours shallow trees and large minimum leaf weights.
+  max_depth: [1, 2, 3, 5]                   # depth 1 added after depth 2 won at the grid edge
+  learning_rate: [0.03, 0.1]                # 0.03 wins at 400 of up to 800 trees; a lower rate mainly trades for more trees
+  min_child_weight: [5, 20, 100, 500]       # 5 added after 20 won at the grid edge
+  n_estimators: [100, 200, 400, 800]        # each fit grows the largest; smaller counts are read from
+                                            # the same boosting sequence (iteration_range)
+  subsample: 0.8
+  colsample_bytree: 0.8
+  reg_lambda: 1.0
+  tree_method: hist
+  n_jobs: 8                                 # fixed thread count, for reproducible results
+
+evaluation:
+  calibration_bins: 10                      # equal-width (ipl_core.metrics)
+  bootstrap_resamples: 2000                 # paired match-level bootstrap for differences between models
+  # analysis groups (state-weighted metrics within each group); they only slice the evaluation
+  stage:                                    # by legal balls bowled in the chase
+    - [powerplay (overs 1-6), 0, 35]
+    - [middle (overs 7-15), 36, 89]
+    - [death (overs 16-20), 90, 119]
+  wickets_remaining:
+    - [10-8, 8, 10]
+    - [7-5, 5, 7]
+    - [4-3, 3, 4]
+    - [2-1, 1, 2]
+  required_run_rate:                        # [label, lower inclusive, upper exclusive]
+    - ["< 6", 0, 6]
+    - ["6-8", 6, 8]
+    - ["8-10", 8, 10]
+    - ["10-12", 10, 12]
+    - ["12-15", 12, 15]
+    - ["15-20", 15, 20]
+    - [">= 20", 20, null]
