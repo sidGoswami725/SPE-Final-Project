@@ -1,0 +1,43 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ipl-core"
+version = "0.0.1.dev0"
+description = "Shared Cricsheet parsing, match-state and feature engineering for the IPL Live Win Predictor."
+readme = "README.md"
+requires-python = ">=3.12"
+# Dependencies stay unpinned until the compatibility checks on the training PC and the backend
+# environment are complete; then exact versions are recorded here once (docs/contracts.md, section 0).
+dependencies = []
+
+[project.optional-dependencies]
+dev = [
+    "pytest",
+    "pytest-cov",
+]
+# Data and training tooling in ml/. Unpinned until the compatibility checks (contract section 0); the exact
+# versions of each training run are recorded in its selection.json and report. numpy, pandas, scikit-learn,
+# xgboost and joblib will also be runtime dependencies of the model bundle (M5).
+ml = [
+    "pyyaml",
+    "numpy",
+    "pandas",
+    "scikit-learn",
+    "xgboost",
+    "joblib",
+    "matplotlib",
+]
+
+# Flat layout: ipl_core/ipl_core/ (docs/contracts.md, section 1). Tests are not packaged.
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["ipl_core*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+markers = [
+    "snapshot: needs the recorded Cricsheet snapshot in data/raw/ (skipped when it is absent)",
+]

@@ -1,0 +1,25 @@
+# Cricsheet IPL snapshot used for training. Written by `python ml/download_data.py --record`.
+# Reproduce with `python ml/download_data.py`. The archive itself is NOT committed (data/raw/ is
+# gitignored); `archive.checksum` is the dataset checksum recorded in model bundle metadata.
+manifest_version: 1
+dataset: cricsheet ipl_json
+source:
+  url: https://cricsheet.org/downloads/ipl_json.zip
+  publisher: Cricsheet (https://cricsheet.org)
+  license: Open Data Commons Attribution License (ODC-BY 1.0)
+  http_last_modified: Tue, 03 Nov 2026 18:10:30 GMT
+  http_etag: null
+retrieved_at: '2026-12-02T13:14:42Z'
+retrieved_with: ml/download_data.py --record
+archive:
+  path: data/raw/ipl_json-20261202.zip
+  size_bytes: 5214168
+  checksum: sha256:46ff2f5e41147510a55502e52ea8761b216a319974cad907d6ff2d8c2d4be495
+contents:
+  extract_dir: data/raw/ipl_json
+  json_files: 1243
+  other_files:
+  - LICENSE.txt
+  - README.txt
+  checksum: sha256:924c5d61ea2be49988bb8303c2657cdedeead38aef1efafba931ef200bdbcf32
+  checksum_method: sha256 over sorted lines '<member name> <member sha256>\n'
