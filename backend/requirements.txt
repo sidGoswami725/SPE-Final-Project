@@ -1,0 +1,7 @@
+# Backend runtime (Python 3.12). Install from the repository root:
+#   pip install -r backend/requirements.txt
+# ipl_core[model] brings the exact numpy, pandas, scikit-learn and joblib versions that the model bundle
+# requires (load_bundle refuses any other version). Versions are those verified on the training PC.
+fastapi==0.165.2
+uvicorn==0.55.0
+./ipl_core[model]
