@@ -1,0 +1,183 @@
+{
+  "bundle_format": 1,
+  "version": "20261205-lr-3c091d5c8cc8",
+  "algorithm": "logistic_regression",
+  "model_file": "model.joblib",
+  "model_sha256": "sha256:3c091d5c8cc8a1011044a0815f3f0f4ca5e4d193a59c340567165cf15b59576a",
+  "feature_version": 2,
+  "feature_columns": [
+    "runs_remaining",
+    "balls_remaining",
+    "wickets_remaining",
+    "current_run_rate",
+    "required_run_rate",
+    "batting_team",
+    "bowling_team",
+    "venue",
+    "season"
+  ],
+  "output": "P(chasing team wins) = predict_proba(...)[:, 1]; model classes [0, 1]",
+  "training": {
+    "seasons": [
+      2008,
+      2022
+    ],
+    "matches": 906,
+    "states": 105437,
+    "trained_on": "2026-12-05",
+    "experiment": "m4",
+    "config_id": "logistic_regression|state|scaler=standard|C=0.001",
+    "params": {
+      "scaler": "standard",
+      "C": 0.001
+    },
+    "weighting": "state",
+    "seed": 20261205
+  },
+  "base_rate": {
+    "p": 0.5496688741721855,
+    "chase_wins": 498,
+    "training_matches": 906
+  },
+  "split": {
+    "train_until": 2022,
+    "validation": [
+      2023
+    ],
+    "test": [
+      2024,
+      2025
+    ]
+  },
+  "dataset": {
+    "source": "cricsheet ipl_json",
+    "checksum": "sha256:46ff2f5e41147510a55502e52ea8761b216a319974cad907d6ff2d8c2d4be495",
+    "states_manifest_sha256": "sha256:c512286cfa41c3e15ef7a24c5e3236bc5826c405fa2126938f99f6787c0abef0"
+  },
+  "libraries": {
+    "required": {
+      "numpy": "2.5.5",
+      "pandas": "3.1.2",
+      "scikit-learn": "1.9.1",
+      "joblib": "1.6.0"
+    },
+    "training_environment": {
+      "python": "3.12.16",
+      "numpy": "2.5.5",
+      "pandas": "3.1.2",
+      "scikit-learn": "1.9.1",
+      "xgboost": "3.4.1",
+      "joblib": "1.6.0",
+      "matplotlib": "3.11.2",
+      "ipl-core": "0.0.1.dev0"
+    }
+  },
+  "historical_m4_results": {
+    "note": "Recorded during M4 for this exact model file and copied unchanged; not recomputed. Validation 2023 was used for model selection (development evidence). Test 2024-2025 was evaluated once after selection (independent evidence). The 2026 hold-out was not used.",
+    "validation_2023": {
+      "match_weighted": {
+        "log_loss": 0.4803283154281503,
+        "brier": 0.16058468683904628,
+        "accuracy": 0.7565550695018546
+      },
+      "state_weighted": {
+        "log_loss": 0.490627293438691,
+        "brier": 0.16469946168661,
+        "accuracy": 0.7488134788799241
+      },
+      "ece": {
+        "state_weighted": 0.031882676700757326,
+        "match_weighted": 0.026661693667426215
+      },
+      "n_matches": 71,
+      "n_states": 8428
+    },
+    "test_2024_2025": {
+      "match_weighted": {
+        "log_loss": 0.41926614387418837,
+        "brier": 0.13417265280300844,
+        "accuracy": 0.8083078716253773
+      },
+      "state_weighted": {
+        "log_loss": 0.42937778248473757,
+        "brier": 0.1379445358396924,
+        "accuracy": 0.8024590678125588
+      },
+      "ece": {
+        "state_weighted": 0.0372466166618053,
+        "match_weighted": 0.04274917786206373
+      },
+      "n_matches": 138,
+      "n_states": 15941,
+      "calibration": [
+        {
+          "bin": "0.0-0.1",
+          "count": 2432,
+          "mean_predicted": 0.04526824781924922,
+          "observed": 0.05879934210526316
+        },
+        {
+          "bin": "0.1-0.2",
+          "count": 2044,
+          "mean_predicted": 0.14802756619456836,
+          "observed": 0.1159491193737769
+        },
+        {
+          "bin": "0.2-0.3",
+          "count": 1673,
+          "mean_predicted": 0.24874842058903476,
+          "observed": 0.22056186491332935
+        },
+        {
+          "bin": "0.3-0.4",
+          "count": 1238,
+          "mean_predicted": 0.34965459754850503,
+          "observed": 0.3804523424878837
+        },
+        {
+          "bin": "0.4-0.5",
+          "count": 1327,
+          "mean_predicted": 0.44925080202236495,
+          "observed": 0.45516201959306707
+        },
+        {
+          "bin": "0.5-0.6",
+          "count": 1320,
+          "mean_predicted": 0.5519605045742264,
+          "observed": 0.5643939393939394
+        },
+        {
+          "bin": "0.6-0.7",
+          "count": 1295,
+          "mean_predicted": 0.651243886348531,
+          "observed": 0.7204633204633205
+        },
+        {
+          "bin": "0.7-0.8",
+          "count": 1367,
+          "mean_predicted": 0.7527895009632546,
+          "observed": 0.8500365764447696
+        },
+        {
+          "bin": "0.8-0.9",
+          "count": 1797,
+          "mean_predicted": 0.8524278821481518,
+          "observed": 0.9220923761825265
+        },
+        {
+          "bin": "0.9-1.0",
+          "count": 1448,
+          "mean_predicted": 0.9440819758976856,
+          "observed": 0.9703038674033149
+        }
+      ]
+    },
+    "test_evaluated_model_sha256": "sha256:3c091d5c8cc8a1011044a0815f3f0f4ca5e4d193a59c340567165cf15b59576a"
+  },
+  "source": {
+    "selection_sha256": "sha256:4dcb698a182801de304d26296f6e0e97cabba5c757186252fabe05f2f1ba8a71",
+    "test_results_sha256": "sha256:67399375f332858c3c7a990daae0a88b6d118ec446239249f62a44eeb286f106",
+    "packaged_at": "2026-12-05T06:22:19Z",
+    "packaged_from_commit": "a9ac2a64c5775ab7ed49bad5b308a5ec5a9498bf"
+  }
+}
