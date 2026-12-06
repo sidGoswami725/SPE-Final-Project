@@ -17,16 +17,21 @@ dev = [
     "pytest",
     "pytest-cov",
 ]
-# Data and training tooling in ml/. Unpinned until the compatibility checks (contract section 0); the exact
-# versions of each training run are recorded in its selection.json and report. numpy, pandas, scikit-learn,
-# xgboost and joblib will also be runtime dependencies of the model bundle (M5).
+# Runtime for ipl_core.model (loading a bundle and predicting): what the backend installs. Pinned to the
+# exact versions the current bundle requires (models/<version>/metadata.json, libraries.required);
+# load_bundle() refuses any other version. Provisional until checked on the Mac and the backend image.
+# No xgboost: the production model is Logistic Regression.
+model = [
+    "numpy==2.5.5",
+    "pandas==3.1.2",
+    "scikit-learn==1.9.1",
+    "joblib==1.6.0",
+]
+# Data and training tooling in ml/ (training PC only).
 ml = [
+    "ipl-core[model]",
     "pyyaml",
-    "numpy",
-    "pandas",
-    "scikit-learn",
     "xgboost",
-    "joblib",
     "matplotlib",
 ]
 

@@ -14,6 +14,7 @@ does not use it. Cricket logic and features live in `ipl_core`, so these scripts
 | `evaluate_test.py` | M4 | One-time evaluation of the frozen selection on 2024–2025 test (`--reproduce` re-checks it) |
 | `modeling.py`, `model_report.py` | M4 | Guarded data loading, Pipelines, weights, analyses; plots and report tables |
 | `configs/m4.yaml` | M4 | The M4 experiment: seed, grids, weighting experiment, analysis groups |
+| `package_bundle.py` | M5 | Package the frozen M4 model (byte copy, checksum-verified) as `models/<version>/`; `--set-champion` updates `models/champion.json` |
 
 ## Regenerating the datasets
 

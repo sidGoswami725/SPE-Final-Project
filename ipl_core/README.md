@@ -36,10 +36,59 @@ labels = [s.label for s in model_states]      # 1 if the chasing team won; None 
 | `ipl_core.states` | `MatchState`, `match_states(match)`: chase states with features, terminal outcome and label |
 | `ipl_core.features` | The feature formulas (run rates) and the feature list: the only implementation |
 | `ipl_core.splits` | The frozen season → split mapping (`split_for_season`) |
+| `ipl_core.model` | `load_bundle`, `load_champion`, `Bundle.predict_proba`: trained-model loading and prediction (needs `ipl_core[model]`) |
+| `ipl_core.metrics` | Contract evaluation metrics (match- and state-weighted, calibration, ECE) |
 | `ipl_core.chase` | Internal: chase progress, absent-hurt inference and terminal rules (amendments A7, A8) |
 | `ipl_core.labels` | **Provisional**: replay `event` labels (proposed amendment A9, to agree with the backend) |
 
 The training datasets are built from these by `ml/build_datasets.py` (see `ml/README.md`).
+
+## Using the trained model (backend)
+
+`ipl_core.model` loads a versioned bundle from `models/` and predicts P(chasing team wins). Install
+its runtime with `pip install "./ipl_core[model]"`. That installs numpy, pandas, scikit-learn and joblib
+at the exact versions the bundle requires, and no xgboost. `import ipl_core` itself still needs none of
+them.
+
+```python
+from ipl_core.model import BundleError, load_champion
+from ipl_core.parse import load_match
+from ipl_core.states import match_states
+
+# At application startup: load once and keep it. If it fails, report not-ready instead of serving.
+try:
+    bundle = load_champion("models")         # the bundle named by models/champion.json
+except BundleError as exc:
+    raise SystemExit(f"model not available: {exc}")
+
+match = load_match("data/fixtures/cricsheet/1082591.json")   # or a live or replayed match
+for state in match_states(match):
+    if state.is_terminal:                     # decided: never sent to the model
+        p = 1.0 if state.outcome == "chase_won" else 0.0
+    else:
+        [p] = bundle.predict_proba(state)     # a MatchState, or state.features(), or a list of either
+    ...
+
+bundle.version, bundle.algorithm, bundle.metadata["training"]["seasons"]   # for /version and logs
+```
+
+- `bundle.predict_proba(rows)` takes one row or a list of rows and returns a `list[float]` in the same
+  order. A row is a `MatchState` or a dict with exactly the nine `FEATURE_COLUMNS` keys; the order of
+  keys does not matter.
+- `predict_proba` raises `ValueError` for:
+  - a terminal state (`runs_remaining`, `balls_remaining` or `wickets_remaining` ≤ 0);
+  - missing or extra keys, wrong types, or non-finite values;
+  - out-of-range balls (> 120) or wickets (> 10).
+
+  Unseen teams and venues are accepted; the one-hot encoder ignores them.
+- `load_bundle(path)` / `load_champion(models_dir)` raise a `BundleError` subclass before unpickling
+  anything:
+  - `BundleNotFound`: a missing directory, `model.joblib`, `metadata.json` or `champion.json`;
+  - `BundleCorrupt`: invalid metadata, a checksum mismatch, or a model that is not a pipeline over
+    `FEATURE_COLUMNS`;
+  - `IncompatibleBundle`: the bundle format, feature version, feature columns or required library
+    versions differ from this installation.
+- Bundle layout and the champion pointer: see `models/README.md`.
 
 Ball numbering is derived from delivery order and extras (wides and no-balls are illegal and share the
 next legal ball's number); it is checked against Cricsheet's `actual_delivery`. Proposed contract
