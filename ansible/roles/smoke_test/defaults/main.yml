@@ -1,0 +1,18 @@
+---
+# End-to-end checks of the deployed application through its public address (the frontend LoadBalancer),
+# exactly as a browser uses it: the React app, /health, /version, Historical Replay and Simulated Live.
+smoke_base_url: "{{ frontend_public_url }}"
+smoke_timeout: 30
+# The backend commit /version must report (the image tag being deployed).
+smoke_expected_commit: "{{ app_image_tag | default('') }}"
+# A documented match state for /api/predict (backend/README.md).
+smoke_predict_state:
+  runs_remaining: 60
+  balls_remaining: 36
+  wickets_remaining: 6
+  current_run_rate: 8.5
+  required_run_rate: 10.0
+  batting_team: Mumbai Indians
+  bowling_team: Chennai Super Kings
+  venue: Wankhede Stadium, Mumbai
+  season: 2025

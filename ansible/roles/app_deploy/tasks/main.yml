@@ -1,0 +1,37 @@
+---
+# Renders one component's manifest templates for one image tag and applies them (Service, then Deployment).
+# Idempotent: re-running with the same inputs changes nothing. Waiting for the rollout is rollout_verify's job.
+
+- name: "App {{ app_component }} | Require the component and an explicit commit-SHA image tag"
+  ansible.builtin.assert:
+    that:
+      - app_component in ipl_components
+      - app_image_tag is defined
+      - app_image_tag is match('^[0-9a-f]{12}$')
+    fail_msg: >-
+      DEPLOY FAILED: app_component must be one of {{ ipl_components.keys() | list }} and app_image_tag a
+      12-character commit SHA (got '{{ app_component | default('') }}', '{{ app_image_tag | default('') }}').
+    quiet: true
+
+- name: "App {{ app_component }} | Record why this revision exists (kubectl rollout history)"
+  ansible.builtin.set_fact:
+    app_change_cause: >-
+      {{ ('Jenkins build #' ~ app_build_number) if (app_build_number | string) is match('^[0-9]+$')
+         else ('Deploy (' ~ app_build_number ~ ')') }}, commit {{ app_image_tag }}
+
+- name: "App {{ app_component }} | Apply manifests"
+  kubernetes.core.k8s:
+    state: present
+    apply: true
+    definition: "{{ lookup('ansible.builtin.template', k8s_manifest_dir ~ '/' ~ app_component ~ '/' ~ item) }}"
+    kubeconfig: "{{ k8s_kubeconfig }}"
+    context: "{{ k8s_context }}"
+  loop: "{{ app_manifests }}"
+  register: app_apply
+
+- name: "App {{ app_component }} | Report"
+  ansible.builtin.debug:
+    msg:
+      - "Applied {{ ipl_components[app_component].image_repository }}:{{ app_image_tag }} to namespace '{{ k8s_namespace }}'{{ ' (check mode: nothing applied)' if ansible_check_mode else '' }}"
+      - "Change cause: {{ app_change_cause }}"
+      - "{{ app_apply.results | map(attribute='item') | zip(app_apply.results | map(attribute='changed')) | map('join', ': changed=') | list }}"

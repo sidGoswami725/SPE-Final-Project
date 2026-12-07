@@ -1,0 +1,95 @@
+---
+# Both images must exist for app_image_tag before anything is applied.
+#   image_source=local     the Docker engine that Docker Desktop Kubernetes uses must hold both images, built
+#                          from that commit (OCI revision label) for linux/amd64.
+#   image_source=registry  both tags must be published on Docker Hub with a linux/amd64 image (public API,
+#                          no credentials).
+
+- name: Images | Validate image_source
+  ansible.builtin.assert:
+    that:
+      - image_source in ['local', 'registry']
+    fail_msg: "PREFLIGHT FAILED: image_source must be 'local' or 'registry' (got '{{ image_source }}')."
+    quiet: true
+
+- name: Images | Local images
+  when: image_source == 'local'
+  block:
+    - name: Images | Inspect the local images
+      ansible.builtin.command:
+        argv:
+          - docker
+          - image
+          - inspect
+          - --format
+          - !unsafe '{{.Architecture}} {{index .Config.Labels "org.opencontainers.image.revision"}} {{.Id}}'
+          - "{{ item.value.image_repository }}:{{ app_image_tag }}"
+      loop: "{{ ipl_components | dict2items }}"
+      loop_control:
+        label: "{{ item.value.image_repository }}:{{ app_image_tag }}"
+      register: preflight_local_images
+      changed_when: false
+      failed_when: false
+      check_mode: false  # read-only; must also run during --check dry runs
+
+    - name: Images | Require each image locally, built from this commit, for linux/amd64
+      ansible.builtin.assert:
+        that:
+          - item.rc == 0
+          - item.stdout.split(' ')[0] == 'amd64'
+          - item.stdout.split(' ')[1] is match(app_image_tag)
+        fail_msg: >-
+          PREFLIGHT FAILED: local image {{ item.item.value.image_repository }}:{{ app_image_tag }}
+          {{ ('is missing (' ~ (item.stderr | truncate(150)) ~ '). Build it with: IMAGE_NAMESPACE=' ~ image_namespace
+              ~ ' scripts/build-images.sh') if item.rc != 0 else
+             ('is not a linux/amd64 image built from commit ' ~ app_image_tag ~ ' (architecture, revision label, id: '
+              ~ item.stdout ~ ')') }}
+        quiet: true
+      loop: "{{ preflight_local_images.results }}"
+      loop_control:
+        label: "{{ item.item.value.image_repository }}:{{ app_image_tag }}"
+
+    - name: Images | Record the local images
+      ansible.builtin.set_fact:
+        preflight_image_summary: >-
+          local, imagePullPolicy {{ image_pull_policy }}:
+          {{ preflight_local_images.results | map(attribute='item.value.image_repository')
+             | map('regex_replace', '$', ':' ~ app_image_tag) | zip(preflight_local_images.results
+             | map(attribute='stdout') | map('regex_replace', '^.* (sha256:[0-9a-f]{12}).*$', '\1'))
+             | map('join', ' ') | join(', ') }}
+
+- name: Images | Published images (Docker Hub)
+  when: image_source == 'registry'
+  block:
+    - name: Images | Query the Docker Hub API for each tag
+      ansible.builtin.uri:
+        url: "{{ dockerhub_api_url }}/repositories/{{ item.value.image_repository }}/tags/{{ app_image_tag }}"
+        method: GET
+        status_code: [200, 404]
+        timeout: 15
+      loop: "{{ ipl_components | dict2items }}"
+      loop_control:
+        label: "{{ item.value.image_repository }}:{{ app_image_tag }}"
+      register: preflight_hub_tags
+      check_mode: false  # read-only GET; must also run during --check dry runs
+
+    - name: Images | Require each tag to be published for linux/amd64
+      ansible.builtin.assert:
+        that:
+          - item.status == 200
+          - "'amd64' in (item.json.images | default([]) | map(attribute='architecture') | list)"
+        fail_msg: >-
+          PREFLIGHT FAILED: {{ item.item.value.image_repository }}:{{ app_image_tag }} is not published on Docker Hub
+          for linux/amd64 (HTTP {{ item.status }}). Publish it first: IMAGE_NAMESPACE={{ image_namespace }}
+          PUSH=1 scripts/build-images.sh
+        quiet: true
+      loop: "{{ preflight_hub_tags.results }}"
+      loop_control:
+        label: "{{ item.item.value.image_repository }}:{{ app_image_tag }}"
+
+    - name: Images | Record the published images
+      ansible.builtin.set_fact:
+        preflight_image_summary: >-
+          registry (Docker Hub), imagePullPolicy {{ image_pull_policy }}:
+          {{ preflight_hub_tags.results | map(attribute='item.value.image_repository')
+             | map('regex_replace', '$', ':' ~ app_image_tag) | join(', ') }} published

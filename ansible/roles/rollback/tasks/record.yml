@@ -1,0 +1,39 @@
+---
+# Record each component's Deployment revision and image BEFORE anything is applied, so that a failed
+# deployment can be rolled back to exactly what was running (rollback/tasks/main.yml).
+
+- name: Record | Read the current Deployments
+  kubernetes.core.k8s_info:
+    api_version: apps/v1
+    kind: Deployment
+    name: "{{ item.value.name }}"
+    namespace: "{{ k8s_namespace }}"
+    kubeconfig: "{{ k8s_kubeconfig }}"
+    context: "{{ k8s_context }}"
+  loop: "{{ ipl_components | dict2items }}"
+  loop_control:
+    label: "{{ item.value.name }}"
+  register: rollback_record_info
+
+- name: Record | Reset the record
+  ansible.builtin.set_fact:
+    rollback_before: {}
+
+- name: Record | Remember revision and image per component
+  ansible.builtin.set_fact:
+    rollback_before: >-
+      {{ rollback_before | combine({item.item.key: {
+           'exists': item.resources | length > 0,
+           'revision': (item.resources[0].metadata.annotations['deployment.kubernetes.io/revision'] | default(''))
+                       if item.resources | length > 0 else '',
+           'image': item.resources[0].spec.template.spec.containers[0].image if item.resources | length > 0 else ''
+         }}) }}
+  loop: "{{ rollback_record_info.results }}"
+  loop_control:
+    label: "{{ item.item.value.name }}"
+
+- name: Record | Report
+  ansible.builtin.debug:
+    msg: >-
+      Before this deployment: {{ rollback_before | dict2items | map(attribute='key') | zip(rollback_before
+      | dict2items | map(attribute='value') | map('to_json')) | map('join', ' ') | join('; ') }}

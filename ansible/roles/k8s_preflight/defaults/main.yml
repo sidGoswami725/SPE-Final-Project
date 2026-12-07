@@ -1,0 +1,9 @@
+---
+# Read-only checks before a deployment. deploy.yml enables all of them; verify-deployment.yml only needs
+# the cluster checks.
+
+# Check that both images exist for app_image_tag (locally or on Docker Hub, see image_source).
+preflight_check_images: true
+
+# Read and validate SIMULATION_SECRET (environment or root-only file) and record its SHA-256.
+preflight_check_secret: true

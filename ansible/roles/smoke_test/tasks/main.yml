@@ -1,0 +1,271 @@
+---
+# Post-deployment smoke test. Every request goes through the public address (frontend Nginx -> backend),
+# except the cross-replica check, which addresses two backend pods directly through the Kubernetes API pod
+# proxy to prove that they share SIMULATION_SECRET (a cursor issued by one pod is accepted by the other).
+# Requests do not change server state (Simulated Live sessions are stateless signed cursors).
+
+- name: Smoke | Skip in check mode (nothing was deployed)
+  ansible.builtin.debug:
+    msg: "CHECK MODE: smoke test skipped."
+  when: ansible_check_mode
+
+- name: Smoke | Application
+  when: not ansible_check_mode
+  block:
+    # --- Frontend -------------------------------------------------------------------------------------
+    - name: Smoke | GET / (the React app)
+      ansible.builtin.uri:
+        url: "{{ smoke_base_url }}/"
+        return_content: true
+        timeout: "{{ smoke_timeout }}"
+      register: smoke_index
+
+    - name: Smoke | Require the app page and its script bundle reference
+      ansible.builtin.assert:
+        that:
+          - "'id=\"root\"' in smoke_index.content"
+          - smoke_index.content is search('/assets/[^"]+\.js')
+        fail_msg: "SMOKE FAILED: {{ smoke_base_url }}/ is not the React app: {{ smoke_index.content | truncate(200) }}"
+        quiet: true
+
+    - name: Smoke | GET the script bundle
+      ansible.builtin.uri:
+        url: "{{ smoke_base_url }}{{ smoke_index.content | regex_search('/assets/[^\"]+\\.js') }}"
+        timeout: "{{ smoke_timeout }}"
+
+    # --- Health and version through the frontend proxy -----------------------------------------------
+    - name: Smoke | GET /health
+      ansible.builtin.uri:
+        url: "{{ smoke_base_url }}/health"
+        timeout: "{{ smoke_timeout }}"
+      register: smoke_health
+
+    - name: Smoke | Require the model and the replay data to be loaded
+      ansible.builtin.assert:
+        that:
+          - smoke_health.json.status == 'ok'
+          - smoke_health.json.model_loaded
+          - smoke_health.json.data_error is none
+          - smoke_health.json.matches_loaded == smoke_expected_historical_matches
+        fail_msg: "SMOKE FAILED: /health {{ smoke_health.json }} (expected {{ smoke_expected_historical_matches }} matches)"
+        quiet: true
+
+    - name: Smoke | GET /version
+      ansible.builtin.uri:
+        url: "{{ smoke_base_url }}/version"
+        timeout: "{{ smoke_timeout }}"
+      register: smoke_version
+
+    - name: Smoke | Require the deployed commit and a model version
+      ansible.builtin.assert:
+        that:
+          - smoke_version.json.git_commit is string
+          - smoke_version.json.git_commit is match(smoke_expected_commit)
+          - smoke_version.json.model_version | default('', true) | length > 0
+        fail_msg: "SMOKE FAILED: /version {{ smoke_version.json }} (expected commit {{ smoke_expected_commit }})"
+        quiet: true
+
+    # --- Historical Replay ----------------------------------------------------------------------------
+    - name: Smoke | GET /api/matches
+      ansible.builtin.uri:
+        url: "{{ smoke_base_url }}/api/matches"
+        timeout: "{{ smoke_timeout }}"
+      register: smoke_matches
+
+    - name: Smoke | Require every Historical Replay match, 2008-2025 only
+      ansible.builtin.assert:
+        that:
+          - smoke_matches.json.count == smoke_expected_historical_matches
+          - smoke_matches.json.matches | length == smoke_expected_historical_matches
+          - smoke_matches.json.matches | map(attribute='season') | max <= 2025
+        fail_msg: "SMOKE FAILED: /api/matches returned {{ smoke_matches.json.count }} matches (expected {{ smoke_expected_historical_matches }})"
+        quiet: true
+
+    - name: Smoke | GET a full replay timeline
+      ansible.builtin.uri:
+        url: "{{ smoke_base_url }}/api/matches/{{ smoke_matches.json.matches[0].match_id }}/replay"
+        timeout: "{{ smoke_timeout }}"
+      register: smoke_replay
+
+    - name: Smoke | POST /api/predict
+      ansible.builtin.uri:
+        url: "{{ smoke_base_url }}/api/predict"
+        method: POST
+        body_format: json
+        body: "{{ smoke_predict_state }}"
+        timeout: "{{ smoke_timeout }}"
+      register: smoke_predict
+
+    - name: Smoke | Require a replay timeline and a valid prediction
+      ansible.builtin.assert:
+        that:
+          - smoke_replay.json.timeline | length > 0
+          - smoke_predict.json.win_probability > 0
+          - smoke_predict.json.win_probability < 1
+        fail_msg: >-
+          SMOKE FAILED: replay timeline entries {{ smoke_replay.json.timeline | default([]) | length }},
+          prediction {{ smoke_predict.json }}
+        quiet: true
+
+    # --- Simulated Live through the public address -----------------------------------------------------
+    - name: Smoke | GET /api/simulated-live/matches
+      ansible.builtin.uri:
+        url: "{{ smoke_base_url }}/api/simulated-live/matches"
+        timeout: "{{ smoke_timeout }}"
+        status_code: [200, 503]
+      register: smoke_live
+
+    - name: Smoke | Require every Simulated Live match and the pinned data checksum
+      ansible.builtin.assert:
+        that:
+          - smoke_live.status == 200
+          - smoke_live.json.count == smoke_expected_live_matches
+          - smoke_live.json.dataset_checksum == smoke_expected_live_dataset_sha256
+        fail_msg: >-
+          SMOKE FAILED: Simulated Live answered HTTP {{ smoke_live.status }}:
+          {{ smoke_live.json | default(smoke_live.msg) | truncate(300) }}
+          (expected {{ smoke_expected_live_matches }} matches, checksum {{ smoke_expected_live_dataset_sha256 }})
+        quiet: true
+
+    - name: Smoke | Remember the Simulated Live match
+      ansible.builtin.set_fact:
+        smoke_live_id: "{{ smoke_live.json.matches[0].match_id }}"
+
+    - name: Smoke | Require that Historical Replay does not serve the 2026 match
+      ansible.builtin.uri:
+        url: "{{ smoke_base_url }}/api/matches/{{ smoke_live_id }}"
+        status_code: 404
+        timeout: "{{ smoke_timeout }}"
+
+    - name: Smoke | Simulated Live start
+      ansible.builtin.uri:
+        url: "{{ smoke_base_url }}/api/simulated-live/{{ smoke_live_id }}/start"
+        method: POST
+        timeout: "{{ smoke_timeout }}"
+      register: smoke_live_start
+
+    - name: Smoke | Simulated Live advance 1
+      ansible.builtin.uri:
+        url: "{{ smoke_base_url }}/api/simulated-live/{{ smoke_live_id }}/advance"
+        method: POST
+        body_format: json
+        body: {cursor: "{{ smoke_live_start.json.cursor }}"}
+        timeout: "{{ smoke_timeout }}"
+      register: smoke_live_adv1
+
+    - name: Smoke | Simulated Live advance 2
+      ansible.builtin.uri:
+        url: "{{ smoke_base_url }}/api/simulated-live/{{ smoke_live_id }}/advance"
+        method: POST
+        body_format: json
+        body: {cursor: "{{ smoke_live_adv1.json.cursor }}"}
+        timeout: "{{ smoke_timeout }}"
+      register: smoke_live_adv2
+
+    - name: Smoke | Simulated Live state (page reload)
+      ansible.builtin.uri:
+        url: "{{ smoke_base_url }}/api/simulated-live/{{ smoke_live_id }}/state?cursor={{ smoke_live_adv2.json.cursor | urlencode }}"
+        timeout: "{{ smoke_timeout }}"
+      register: smoke_live_state
+
+    - name: Smoke | Require progressive reveal (nothing at start, one entry per advance)
+      ansible.builtin.assert:
+        that:
+          - smoke_live_start.json.position == 0
+          - smoke_live_start.json.entry is none
+          - smoke_live_adv1.json.position == 1
+          - smoke_live_adv2.json.position == 2
+          - smoke_live_state.json.entries | length == 2
+        fail_msg: >-
+          SMOKE FAILED: Simulated Live positions start={{ smoke_live_start.json.position }},
+          advance={{ smoke_live_adv1.json.position }},{{ smoke_live_adv2.json.position }},
+          state entries={{ smoke_live_state.json.entries | default([]) | length }}
+        quiet: true
+
+    # --- Cross-replica: both backend pods must share SIMULATION_SECRET ------------------------------------
+    - name: Smoke | List Ready backend pods
+      kubernetes.core.k8s_info:
+        kind: Pod
+        namespace: "{{ k8s_namespace }}"
+        label_selectors:
+          - "app.kubernetes.io/name={{ ipl_components.backend.name }}"
+        kubeconfig: "{{ k8s_kubeconfig }}"
+        context: "{{ k8s_context }}"
+      register: smoke_backend_pods
+
+    - name: Smoke | Reset the pod list
+      ansible.builtin.set_fact:
+        smoke_pods: []
+
+    - name: Smoke | Collect Ready, non-terminating backend pods
+      ansible.builtin.set_fact:
+        smoke_pods: "{{ (smoke_pods + [item.metadata.name]) | sort }}"
+      loop: "{{ smoke_backend_pods.resources | rejectattr('metadata.deletionTimestamp', 'defined') | list }}"
+      loop_control:
+        label: "{{ item.metadata.name }}"
+      when: >-
+        item.status.conditions | default([]) | selectattr('type', 'equalto', 'Ready')
+        | selectattr('status', 'equalto', 'True') | list | length > 0
+
+    # Each request is sent from inside one specific pod to itself (127.0.0.1) with `kubectl exec`, so it is
+    # guaranteed to be handled by that replica. Python is already in the backend image; nothing is written.
+    - name: Smoke | Cross-replica session (start on one pod, continue on the other)
+      when: smoke_pods | length >= 2
+      vars:
+        smoke_kubectl: ["{{ k8s_kubectl }}", "--kubeconfig", "{{ k8s_kubeconfig }}", "--context", "{{ k8s_context }}",
+                        "--namespace", "{{ k8s_namespace }}"]
+        smoke_post: >-
+          import sys, urllib.request as u;
+          r = u.Request('http://127.0.0.1:{{ backend_container_port }}' + sys.argv[1], data=sys.argv[2].encode(),
+          headers={'content-type': 'application/json'}, method='POST');
+          print(u.urlopen(r, timeout=10).read().decode())
+        smoke_path: "/api/simulated-live/{{ smoke_live_id }}"
+      block:
+        - name: Smoke | Start on pod A
+          ansible.builtin.command:
+            argv: "{{ smoke_kubectl + ['exec', smoke_pods[0], '-c', ipl_components.backend.name, '--',
+                      'python', '-c', smoke_post, smoke_path ~ '/start', '{}'] }}"
+          register: smoke_x_start
+          changed_when: false
+
+        - name: Smoke | Advance on pod B with pod A's cursor
+          ansible.builtin.command:
+            argv: "{{ smoke_kubectl + ['exec', smoke_pods[1], '-c', ipl_components.backend.name, '--',
+                      'python', '-c', smoke_post, smoke_path ~ '/advance',
+                      {'cursor': (smoke_x_start.stdout | from_json).cursor} | to_json] }}"
+          register: smoke_x_adv_b
+          changed_when: false
+          failed_when: false
+
+        - name: Smoke | Advance on pod A with pod B's cursor
+          ansible.builtin.command:
+            argv: "{{ smoke_kubectl + ['exec', smoke_pods[0], '-c', ipl_components.backend.name, '--',
+                      'python', '-c', smoke_post, smoke_path ~ '/advance',
+                      {'cursor': (smoke_x_adv_b.stdout | from_json).cursor} | to_json] }}"
+          register: smoke_x_adv_a
+          changed_when: false
+          failed_when: false
+          when: smoke_x_adv_b.rc == 0
+
+        - name: Smoke | Require each pod to accept the other's cursor
+          ansible.builtin.assert:
+            that:
+              - smoke_x_adv_b.rc == 0
+              - (smoke_x_adv_b.stdout | from_json).position == 1
+              - smoke_x_adv_a.rc | default(1) == 0
+              - (smoke_x_adv_a.stdout | from_json).position == 2
+            fail_msg: >-
+              SMOKE FAILED: the backend replicas do not accept each other's Simulated Live cursors (different
+              SIMULATION_SECRET?). {{ smoke_pods[1] }}: {{ (smoke_x_adv_b.stderr | default('')).splitlines()[-1:] | join }}
+              {{ smoke_pods[0] }}: {{ (smoke_x_adv_a.stderr | default('')).splitlines()[-1:] | join }}
+            quiet: true
+
+    - name: Smoke | Summary
+      ansible.builtin.debug:
+        msg:
+          - "SMOKE TEST PASSED via {{ smoke_base_url }}"
+          - "Frontend         : React app and script bundle served"
+          - "/health, /version: ok, commit {{ smoke_version.json.git_commit[:12] }}, model {{ smoke_version.json.model_version }}"
+          - "Historical Replay: {{ smoke_matches.json.count }} matches, replay of {{ smoke_matches.json.matches[0].match_id }} ({{ smoke_replay.json.timeline | length }} entries), prediction {{ '%.4f' | format(smoke_predict.json.win_probability) }}"
+          - "Simulated Live   : {{ smoke_live.json.count }} matches, checksum pinned, start/advance/advance/state on {{ smoke_live_id }}"
+          - "Cross-replica    : {{ ('cursor accepted across ' ~ smoke_pods[:2] | join(' <-> ')) if smoke_pods | length >= 2 else 'skipped (fewer than 2 Ready backend pods)' }}"

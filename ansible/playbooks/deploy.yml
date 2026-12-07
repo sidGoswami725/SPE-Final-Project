@@ -1,0 +1,90 @@
+---
+# Deploy the IPL Win Predictor (backend + frontend) to Docker Desktop Kubernetes, with automatic rollback.
+#
+# Run from WSL with the project virtualenv and an explicit config (see docs/kubernetes.md):
+#   ANSIBLE_CONFIG=ansible/ansible.cfg /root/.venvs/spe-ansible/bin/ansible-playbook \
+#     ansible/playbooks/deploy.yml -e app_image_tag=<12-character commit SHA> \
+#     [-e app_build_number=<Jenkins BUILD_NUMBER>] [-e image_source=registry] [--check --diff]
+#
+# Order:
+#   1. preflight (read-only; fails before any change): Python client, context, nodes, images, secret
+#   2. namespace, then the SIMULATION_SECRET Secret
+#   3. record the running Deployment revisions (the rollback target)
+#   4. backend: apply, wait, verify -> frontend: apply, wait, verify -> smoke test through localhost:8090
+#   5. on any failure in step 4: roll back every component this run changed to its recorded revision,
+#      verify the previous version is serving, and fail the run
+
+- name: Deploy the IPL Win Predictor to Kubernetes
+  hosts: localhost
+  gather_facts: false
+
+  tasks:
+    - name: Preflight (read-only)
+      ansible.builtin.include_role:
+        name: k8s_preflight
+
+    - name: Namespace
+      ansible.builtin.include_role:
+        name: k8s_namespace
+
+    - name: SIMULATION_SECRET
+      ansible.builtin.include_role:
+        name: k8s_secret
+
+    - name: Record the running revisions (rollback target)
+      ansible.builtin.include_role:
+        name: rollback
+        tasks_from: record
+
+    - name: Deploy, verify and smoke-test (automatic rollback on failure)
+      block:
+        - name: Backend | apply
+          ansible.builtin.include_role:
+            name: app_deploy
+          vars:
+            app_component: backend
+
+        - name: Backend | verify rollout
+          ansible.builtin.include_role:
+            name: rollout_verify
+          vars:
+            rollout_verify_component: backend
+
+        - name: Frontend | apply
+          ansible.builtin.include_role:
+            name: app_deploy
+          vars:
+            app_component: frontend
+
+        - name: Frontend | verify rollout
+          ansible.builtin.include_role:
+            name: rollout_verify
+          vars:
+            rollout_verify_component: frontend
+
+        - name: Smoke test through the public address
+          ansible.builtin.include_role:
+            name: smoke_test
+
+      rescue:
+        - name: Capture the failure
+          ansible.builtin.set_fact:
+            rollback_failed_task: "{{ ansible_failed_task.name | default('unknown task') }}"
+            rollback_failed_msg: "{{ ansible_failed_result.msg | default('no message') }}"
+
+        - name: Check mode - report without rolling back (nothing was applied)
+          ansible.builtin.fail:
+            msg: "CHECK MODE: '{{ rollback_failed_task }}' failed: {{ rollback_failed_msg }}"
+          when: ansible_check_mode
+
+        - name: Automatic rollback (always ends by failing the run)
+          ansible.builtin.include_role:
+            name: rollback
+
+    - name: Result
+      ansible.builtin.debug:
+        msg: >-
+          {{ 'CHECK MODE PASSED: manifests validated by the API server, nothing applied'
+             if ansible_check_mode else
+             'DEPLOYMENT SUCCEEDED: ' ~ backend_image_repository ~ ':' ~ app_image_tag ~ ' and '
+             ~ frontend_image_repository ~ ':' ~ app_image_tag ~ ' serving at ' ~ frontend_public_url }}

@@ -1,0 +1,15 @@
+---
+# Creates (or keeps unchanged) the application namespace from k8s/namespace.yaml.j2.
+
+- name: Namespace | Apply the namespace manifest
+  kubernetes.core.k8s:
+    state: present
+    apply: true
+    definition: "{{ lookup('ansible.builtin.template', k8s_manifest_dir ~ '/namespace.yaml.j2') }}"
+    kubeconfig: "{{ k8s_kubeconfig }}"
+    context: "{{ k8s_context }}"
+  register: namespace_apply
+
+- name: Namespace | Report
+  ansible.builtin.debug:
+    msg: "Namespace '{{ k8s_namespace }}': {{ 'created/updated' if namespace_apply.changed else 'unchanged' }}{{ ' (check mode: nothing applied)' if ansible_check_mode else '' }}"

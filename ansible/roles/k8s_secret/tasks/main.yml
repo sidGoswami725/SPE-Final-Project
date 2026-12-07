@@ -1,0 +1,45 @@
+---
+# Creates or updates the Kubernetes Secret that holds SIMULATION_SECRET (read and checked by k8s_preflight).
+# Every backend replica reads this one Secret, so all replicas verify each other's Simulated Live cursors.
+#
+# Interface (kept stable for Vault): Secret {{ simulation_secret_name }}, key {{ simulation_secret_key }}.
+# Later, Vault (e.g. the Vault Secrets Operator or External Secrets) can own this same Secret and Ansible
+# stops writing it; the Deployment does not change.
+#
+# Not applied with `kubectl apply` semantics on purpose: client-side apply would copy the value into the
+# kubectl.kubernetes.io/last-applied-configuration annotation. The module creates the Secret or patches it.
+
+- name: Secret | Require the value from preflight
+  ansible.builtin.assert:
+    that:
+      - simulation_secret_value is defined
+      - simulation_secret_sha256 is defined
+    fail_msg: "SECRET FAILED: run k8s_preflight (with preflight_check_secret) before k8s_secret."
+    quiet: true
+
+- name: Secret | Create or update the Secret (output hidden)
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Secret
+      type: Opaque
+      metadata:
+        name: "{{ simulation_secret_name }}"
+        namespace: "{{ k8s_namespace }}"
+        labels:
+          app.kubernetes.io/name: "{{ simulation_secret_name }}"
+          app.kubernetes.io/part-of: ipl-win-predictor
+          app.kubernetes.io/managed-by: ansible
+      # Built as one expression: Ansible does not template dictionary keys.
+      data: "{{ {simulation_secret_key: simulation_secret_value | b64encode} }}"
+    kubeconfig: "{{ k8s_kubeconfig }}"
+    context: "{{ k8s_context }}"
+  register: secret_apply
+  no_log: true
+
+- name: Secret | Report
+  ansible.builtin.debug:
+    msg: >-
+      Secret {{ k8s_namespace }}/{{ simulation_secret_name }} (key {{ simulation_secret_key }}):
+      {{ 'created/updated' if secret_apply.changed else 'unchanged' }}{{ ' (check mode: nothing applied)' if ansible_check_mode else '' }}; value not shown

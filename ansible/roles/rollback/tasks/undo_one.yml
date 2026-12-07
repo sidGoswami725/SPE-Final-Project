@@ -1,0 +1,71 @@
+---
+# Roll back one component (rollback_component) if this run changed its Deployment revision.
+
+- name: "Rollback {{ rollback_component }} | Read the Deployment now"
+  kubernetes.core.k8s_info:
+    api_version: apps/v1
+    kind: Deployment
+    name: "{{ ipl_components[rollback_component].name }}"
+    namespace: "{{ k8s_namespace }}"
+    kubeconfig: "{{ k8s_kubeconfig }}"
+    context: "{{ k8s_context }}"
+  register: rollback_now
+
+- name: "Rollback {{ rollback_component }} | Decide"
+  ansible.builtin.set_fact:
+    rb_prev: "{{ rollback_before[rollback_component] }}"
+    rb_now_revision: >-
+      {{ (rollback_now.resources[0].metadata.annotations['deployment.kubernetes.io/revision'] | default(''))
+         if rollback_now.resources | length > 0 else '' }}
+    rb_name: "{{ ipl_components[rollback_component].name }}"
+
+- name: "Rollback {{ rollback_component }} | Nothing to roll back"
+  ansible.builtin.set_fact:
+    rollback_report: >-
+      {{ rollback_report + [rollback_component ~ ': ' ~ (
+           ('unchanged by this run (revision ' ~ rb_now_revision ~ ', ' ~ rb_prev.image ~ ')') if rb_prev.exists
+           else ('did not exist before this run; no previous revision to restore'
+                 ~ (' (left at revision ' ~ rb_now_revision ~ ')' if rb_now_revision | length > 0 else ''))
+         )] }}
+  when: not rb_prev.exists or rb_now_revision | string == rb_prev.revision | string
+
+- name: "Rollback {{ rollback_component }} | Restore revision {{ rb_prev.revision }}"
+  when: rb_prev.exists and rb_now_revision | string != rb_prev.revision | string
+  block:
+    - name: "Rollback {{ rollback_component }} | kubectl rollout undo --to-revision={{ rb_prev.revision }}"
+      ansible.builtin.command:
+        argv:
+          - "{{ k8s_kubectl }}"
+          - --kubeconfig
+          - "{{ k8s_kubeconfig }}"
+          - --context
+          - "{{ k8s_context }}"
+          - --namespace
+          - "{{ k8s_namespace }}"
+          - rollout
+          - undo
+          - "deployment/{{ rb_name }}"
+          - "--to-revision={{ rb_prev.revision }}"
+      register: rollback_undo
+      changed_when: true
+
+    - name: "Rollback {{ rollback_component }} | Verify the previous version is serving"
+      ansible.builtin.include_role:
+        name: rollout_verify
+      vars:
+        rollout_verify_component: "{{ rollback_component }}"
+        rollout_verify_expected_image: "{{ rb_prev.image }}"
+        rollout_verify_expected_commit: "{{ rb_prev.image.split(':')[-1] }}"
+
+    - name: "Rollback {{ rollback_component }} | Record success"
+      ansible.builtin.set_fact:
+        rollback_report: >-
+          {{ rollback_report + [rollback_component ~ ': rolled back from revision ' ~ rb_now_revision
+             ~ ' to the recorded revision ' ~ rb_prev.revision ~ ' (' ~ rb_prev.image ~ '), verified serving'] }}
+  rescue:
+    - name: "Rollback {{ rollback_component }} | Record failure"
+      ansible.builtin.set_fact:
+        rollback_all_ok: false
+        rollback_report: >-
+          {{ rollback_report + [rollback_component ~ ': ROLLBACK to revision ' ~ rb_prev.revision ~ ' FAILED: '
+             ~ (ansible_failed_result.msg | default(ansible_failed_result.stderr | default('unknown')) | truncate(300))] }}

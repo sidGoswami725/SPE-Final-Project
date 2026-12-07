@@ -1,0 +1,105 @@
+# Frontend Deployment (Nginx serving the React build, proxying /api, /health, /version to the backend).
+# Rendered and applied by the Ansible app_deploy role. Required: app_image_tag (12-character commit SHA).
+#
+# Read-only root filesystem. Nginx (nginxinc/nginx-unprivileged, uid 101) needs two writable paths:
+#   /tmp               pid file and temporary files (client body, proxy buffers)
+#   /etc/nginx/conf.d  the image's entrypoint renders default.conf there from the template, replacing
+#                      ${BACKEND_UPSTREAM}, at every start
+# Probes check Nginx itself (GET /), not the backend, so a backend problem never restarts the frontend.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ ipl_components.frontend.name }}
+  namespace: {{ k8s_namespace }}
+  labels:
+    app.kubernetes.io/name: {{ ipl_components.frontend.name }}
+    app.kubernetes.io/component: frontend
+    app.kubernetes.io/part-of: ipl-win-predictor
+    app.kubernetes.io/managed-by: ansible
+    app.kubernetes.io/version: "{{ app_image_tag }}"
+  annotations:
+    kubernetes.io/change-cause: "{{ app_change_cause }}"
+spec:
+  replicas: {{ frontend_replicas }}
+  revisionHistoryLimit: 10
+  minReadySeconds: {{ rollout_min_ready_seconds }}
+  progressDeadlineSeconds: {{ frontend_progress_deadline_seconds }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: {{ rollout_max_surge }}
+      maxUnavailable: {{ rollout_max_unavailable }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ ipl_components.frontend.name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ ipl_components.frontend.name }}
+        app.kubernetes.io/component: frontend
+        app.kubernetes.io/part-of: ipl-win-predictor
+        app.kubernetes.io/version: "{{ app_image_tag }}"
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: {{ termination_grace_period_seconds }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: {{ frontend_run_as_user }}
+        runAsGroup: {{ frontend_run_as_user }}
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: {{ ipl_components.frontend.name }}
+          image: "{{ ipl_components.frontend.image_repository }}:{{ app_image_tag }}"
+          imagePullPolicy: {{ image_pull_policy }}
+          ports:
+            - name: http
+              containerPort: {{ frontend_container_port }}
+              protocol: TCP
+          env:
+            # host:port Nginx proxies the API to: the backend Service in this namespace.
+            - name: BACKEND_UPSTREAM
+              value: "{{ ipl_components.backend.name }}:{{ backend_service_port }}"
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: {{ prestop_sleep_seconds }}
+          resources:
+            requests:
+              cpu: {{ frontend_cpu_request }}
+              memory: {{ frontend_memory_request }}
+            limits:
+              cpu: {{ frontend_cpu_limit }}
+              memory: {{ frontend_memory_limit }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: nginx-conf
+              mountPath: /etc/nginx/conf.d
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 32Mi
+        - name: nginx-conf
+          emptyDir:
+            sizeLimit: 1Mi

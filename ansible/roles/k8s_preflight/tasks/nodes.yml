@@ -1,0 +1,41 @@
+---
+# The cluster must be reachable and every node must report Ready.
+
+- name: Nodes | Query nodes (read-only)
+  block:
+    - name: Nodes | List nodes through the Kubernetes API
+      kubernetes.core.k8s_info:
+        kind: Node
+        kubeconfig: "{{ k8s_kubeconfig }}"
+        context: "{{ k8s_context }}"
+      register: preflight_nodes
+  rescue:
+    - name: Nodes | Fail when the Kubernetes API is unreachable
+      ansible.builtin.fail:
+        msg: >-
+          PREFLIGHT FAILED: cannot reach the Kubernetes API for context '{{ k8s_context }}'. Is Docker
+          Desktop running with Kubernetes enabled? Underlying error:
+          {{ ansible_failed_result.msg | default('unknown') | truncate(300) }}
+
+- name: Nodes | Summarise the Ready condition of each node
+  ansible.builtin.set_fact:
+    preflight_node_ready: >-
+      {{ preflight_node_ready | default({}) | combine({
+           item.metadata.name: (item.status.conditions | default([])
+                                | selectattr('type', 'equalto', 'Ready')
+                                | map(attribute='status') | first | default('Unknown'))
+         }) }}
+  loop: "{{ preflight_nodes.resources }}"
+  loop_control:
+    label: "{{ item.metadata.name }}"
+
+- name: Nodes | Require every node to be Ready
+  ansible.builtin.assert:
+    that:
+      - preflight_nodes.resources | length > 0
+      - (preflight_node_ready | default({})).values() | reject('equalto', 'True') | list | length == 0
+    fail_msg: >-
+      PREFLIGHT FAILED: not every Kubernetes node is Ready (Ready condition per node:
+      {{ preflight_node_ready | default({}) }}). Check Docker Desktop's Kubernetes status or run
+      'kubectl describe node'.
+    success_msg: "All nodes Ready: {{ (preflight_node_ready | default({})).keys() | join(', ') }}"

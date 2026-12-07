@@ -1,0 +1,161 @@
+---
+# Waits for one component's rollout, then verifies (read-only) that:
+#   - the Deployment is complete: updated = ready = available = desired replicas, no old pods left
+#   - every running pod uses the expected image and is Ready
+#   - the component answers through its Service (Kubernetes API service proxy):
+#       backend   /health is ok, and every /version sample reports the expected commit
+#       frontend  / serves the React app
+# A stalled rollout (ProgressDeadlineExceeded), a timeout or any mismatch fails with a clear message.
+# This role never changes the cluster.
+
+- name: "Verify {{ rollout_verify_component }} | Skip in check mode (nothing was applied)"
+  ansible.builtin.debug:
+    msg: "CHECK MODE: rollout verification of {{ rollout_verify_component }} skipped."
+  when: ansible_check_mode
+
+- name: "Verify {{ rollout_verify_component }} | Rollout and service"
+  when: not ansible_check_mode
+  block:
+    - name: "Verify {{ rollout_verify_component }} | Require the expected commit"
+      ansible.builtin.assert:
+        that:
+          - rollout_verify_expected_commit is match('^[0-9a-f]{12}$')
+        fail_msg: >-
+          ROLLOUT VERIFY FAILED: expected commit '{{ rollout_verify_expected_commit }}' is not a 12-character SHA.
+        quiet: true
+
+    - name: "Verify {{ rollout_verify_component }} | Reset results from earlier components"
+      ansible.builtin.set_fact:
+        rv_pod_summary: []
+
+    - name: "Verify {{ rollout_verify_component }} | Wait for the rollout (stops early on ProgressDeadlineExceeded)"
+      kubernetes.core.k8s_info:
+        api_version: apps/v1
+        kind: Deployment
+        name: "{{ rv_name }}"
+        namespace: "{{ k8s_namespace }}"
+        kubeconfig: "{{ k8s_kubeconfig }}"
+        context: "{{ k8s_context }}"
+      register: rv_deploy
+      until: >-
+        (rv_deploy.resources | default([]) | length == 0)
+        or (rv_complete | bool)
+        or (rv_stalled | bool)
+      retries: "{{ ((rollout_verify_timeout | int) / (rollout_verify_poll_interval | int)) | round(0, 'ceil') | int }}"
+      delay: "{{ rollout_verify_poll_interval }}"
+      failed_when: false
+
+    - name: "Verify {{ rollout_verify_component }} | Fail when the Deployment does not exist"
+      ansible.builtin.fail:
+        msg: "ROLLOUT VERIFY FAILED: Deployment {{ k8s_namespace }}/{{ rv_name }} was not found."
+      when: rv_deploy.resources | default([]) | length == 0
+
+    - name: "Verify {{ rollout_verify_component }} | List the pods behind the Deployment"
+      kubernetes.core.k8s_info:
+        kind: Pod
+        namespace: "{{ k8s_namespace }}"
+        label_selectors:
+          - "app.kubernetes.io/name={{ rv_name }}"
+        kubeconfig: "{{ k8s_kubeconfig }}"
+        context: "{{ k8s_context }}"
+      register: rv_pods
+
+    - name: "Verify {{ rollout_verify_component }} | Summarise running (non-terminating) pods"
+      ansible.builtin.set_fact:
+        rv_pod_summary: >-
+          {{ rv_pod_summary + [{
+               'name': item.metadata.name,
+               'image': item.spec.containers[0].image,
+               'ready': (item.status.conditions | default([]) | selectattr('type', 'equalto', 'Ready')
+                         | map(attribute='status') | first | default('Unknown')),
+               'restarts': ((item.status.containerStatuses | default([{}]) | first).restartCount | default(0))
+             }] }}
+      loop: "{{ rv_pods.resources | rejectattr('metadata.deletionTimestamp', 'defined') | list }}"
+      loop_control:
+        label: "{{ item.metadata.name }}"
+
+    - name: "Verify {{ rollout_verify_component }} | Fail when Kubernetes stopped the rollout"
+      ansible.builtin.fail:
+        msg: >-
+          ROLLOUT VERIFY FAILED: Kubernetes marked the rollout of {{ k8s_namespace }}/{{ rv_name }} as failed
+          (ProgressDeadlineExceeded: no progress within {{ rv_deployment.spec.progressDeadlineSeconds }}s).
+          Desired {{ rv_desired }}, updated {{ rv_status.updatedReplicas | default(0) }},
+          ready {{ rv_status.readyReplicas | default(0) }}, available {{ rv_status.availableReplicas | default(0) }}.
+          Pods: {{ rv_pod_summary }}. With maxUnavailable 0 the previous pods kept serving.
+      when: rv_stalled | bool
+
+    - name: "Verify {{ rollout_verify_component }} | Fail when the rollout did not finish in time"
+      ansible.builtin.fail:
+        msg: >-
+          ROLLOUT VERIFY FAILED: the rollout of {{ k8s_namespace }}/{{ rv_name }} did not finish within
+          {{ rollout_verify_timeout }}s (desired {{ rv_desired }}, updated {{ rv_status.updatedReplicas | default(0) }},
+          ready {{ rv_status.readyReplicas | default(0) }}, available {{ rv_status.availableReplicas | default(0) }},
+          total {{ rv_status.replicas | default(0) }}; Progressing reason '{{ rv_progressing_reason }}').
+      when: not (rv_complete | bool)
+
+    - name: "Verify {{ rollout_verify_component }} | Require the expected image on the Deployment and every running pod"
+      ansible.builtin.assert:
+        that:
+          - rv_deployment.spec.template.spec.containers[0].image == rollout_verify_expected_image
+          - rv_pod_summary | length == (rv_desired | int)
+          - rv_pod_summary | rejectattr('image', 'equalto', rollout_verify_expected_image) | list | length == 0
+          - rv_pod_summary | rejectattr('ready', 'equalto', 'True') | list | length == 0
+        fail_msg: >-
+          ROLLOUT VERIFY FAILED: expected {{ rv_desired }} Ready pods running {{ rollout_verify_expected_image }}.
+          Deployment image: {{ rv_deployment.spec.template.spec.containers[0].image }}. Running pods: {{ rv_pod_summary }}
+        quiet: true
+
+    - name: "Verify {{ rollout_verify_component }} | GET {{ '/health' if rollout_verify_component == 'backend' else '/' }} through the Service"
+      ansible.builtin.command:
+        argv: "{{ rv_kubectl + ['get', '--raw', rv_proxy_base ~ ('/health' if rollout_verify_component == 'backend' else '/')] }}"
+      register: rv_http
+      changed_when: false
+      failed_when: false
+
+    - name: "Verify {{ rollout_verify_component }} | Require a healthy answer through the Service"
+      ansible.builtin.assert:
+        that:
+          - rv_http.rc == 0
+          # Parenthesised: Ansible wraps conditionals in {% if ... %}, where a bare inline if is invalid.
+          - >-
+            ((((rv_http.stdout | from_json).status | default('')) == 'ok')
+             if rollout_verify_component == 'backend' else ('id="root"' in rv_http.stdout))
+        fail_msg: >-
+          ROLLOUT VERIFY FAILED: {{ rv_name }} did not answer correctly through its Service:
+          rc={{ rv_http.rc }} {{ (rv_http.stdout ~ ' ' ~ rv_http.stderr) | truncate(250) }}
+        quiet: true
+
+    - name: "Verify {{ rollout_verify_component }} | Backend version on every replica"
+      when: rollout_verify_component == 'backend'
+      block:
+        - name: "Verify backend | GET /version through the Service ({{ rollout_verify_samples }} samples)"
+          ansible.builtin.command:
+            argv: "{{ rv_kubectl + ['get', '--raw', rv_proxy_base ~ '/version'] }}"
+          register: rv_version
+          changed_when: false
+          failed_when: false
+          loop: "{{ range(rollout_verify_samples | int) | list }}"
+          loop_control:
+            label: "sample {{ item + 1 }}"
+
+        - name: "Verify backend | Require every /version sample to report commit {{ rollout_verify_expected_commit }}"
+          ansible.builtin.assert:
+            that:
+              - rv_version.results | rejectattr('rc', 'equalto', 0) | list | length == 0
+              - rv_commits | reject('match', rollout_verify_expected_commit) | list | length == 0
+            fail_msg: >-
+              ROLLOUT VERIFY FAILED: /version samples do not all report commit {{ rollout_verify_expected_commit }}:
+              {{ rv_version.results | map(attribute='stdout') | list | truncate(400) }}
+            quiet: true
+          vars:
+            rv_commits: >-
+              {{ rv_version.results | selectattr('rc', 'equalto', 0) | map(attribute='stdout') | map('from_json')
+                 | map(attribute='git_commit') | map('default', '', true) | list }}
+
+    - name: "Verify {{ rollout_verify_component }} | Summary"
+      ansible.builtin.debug:
+        msg:
+          - "ROLLOUT VERIFIED: {{ k8s_namespace }}/{{ rv_name }} runs {{ rollout_verify_expected_image }}"
+          - "Replicas : {{ rv_desired }} desired / {{ rv_status.updatedReplicas }} updated / {{ rv_status.readyReplicas }} ready / {{ rv_status.availableReplicas }} available"
+          - "Pods     : {{ rv_pod_summary | map(attribute='name') | join(', ') }}"
+          - "Service  : {{ 'GET /health ok, /version reports ' ~ rollout_verify_expected_commit ~ ' (' ~ rollout_verify_samples ~ ' samples)' if rollout_verify_component == 'backend' else 'GET / serves the React app' }}"

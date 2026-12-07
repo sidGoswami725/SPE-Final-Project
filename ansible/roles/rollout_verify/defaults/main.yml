@@ -1,0 +1,18 @@
+---
+# Read-only verification that one component's Deployment finished rolling out to the expected image and
+# that it answers through its Service. Used after each deployment step, by verify-deployment.yml, and by the
+# rollback role (with the previous image and commit).
+
+rollout_verify_component: "{{ app_component }}"
+# 12-character commit the component must run (the backend's /version must report it).
+rollout_verify_expected_commit: "{{ app_image_tag | default('') }}"
+# Full image reference every running pod must use.
+rollout_verify_expected_image: "{{ ipl_components[rollout_verify_component].image_repository }}:{{ rollout_verify_expected_commit }}"
+
+# Wait up to this long for the rollout, polling every rollout_verify_poll_interval seconds. Waiting stops
+# early when Kubernetes reports ProgressDeadlineExceeded (keep this above the progress deadline).
+rollout_verify_timeout: 180
+rollout_verify_poll_interval: 3
+
+# Backend: /version requests through the Kubernetes API service proxy; each may reach a different pod.
+rollout_verify_samples: 6

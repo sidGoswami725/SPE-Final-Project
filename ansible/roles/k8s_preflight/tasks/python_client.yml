@@ -1,0 +1,30 @@
+---
+# kubernetes.core modules need the Python `kubernetes` library in the interpreter that runs modules.
+# Check it explicitly so a wrong Ansible installation produces a clear message, not an import traceback.
+
+- name: Python client | Import the kubernetes library with the module interpreter
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_python_interpreter | default(ansible_playbook_python) }}"
+      - -c
+      - "import sys, kubernetes; print(kubernetes.__version__); print(sys.executable)"
+  register: preflight_client_check
+  changed_when: false
+  failed_when: false
+  check_mode: false  # read-only; must also run during --check dry runs
+
+- name: Python client | Fail with guidance when the library is missing
+  ansible.builtin.fail:
+    msg: >-
+      PREFLIGHT FAILED: the Python interpreter that runs Ansible modules
+      ({{ ansible_python_interpreter | default(ansible_playbook_python) }}) cannot import the 'kubernetes'
+      library required by the kubernetes.core modules. This usually means the system ansible-playbook
+      (running on {{ ansible_playbook_python }}) was used instead of the project virtualenv.
+      Run '{{ project_ansible_venv }}/bin/ansible-playbook' by its full path (do not rely on .bashrc
+      activation) and set ANSIBLE_CONFIG to the repository's ansible/ansible.cfg.
+  when: preflight_client_check.rc | default(1) != 0
+
+- name: Python client | Record the client version
+  ansible.builtin.set_fact:
+    preflight_client_version: "{{ preflight_client_check.stdout_lines[0] }}"
+    preflight_client_python: "{{ preflight_client_check.stdout_lines[1] }}"

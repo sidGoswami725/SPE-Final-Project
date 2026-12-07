@@ -1,0 +1,42 @@
+---
+# Read-only checks that must pass before anything is deployed. Nothing here creates, changes or deletes
+# Kubernetes resources: only reads (kubernetes.core.k8s_info, docker image inspect, a local file, and,
+# with image_source=registry, an HTTP GET to the public Docker Hub API).
+
+- name: Preflight | Require a 12-character commit-SHA image tag
+  ansible.builtin.assert:
+    that:
+      - app_image_tag is defined
+      - app_image_tag is string
+      - app_image_tag is match('^[0-9a-f]{12}$')
+    fail_msg: >-
+      PREFLIGHT FAILED: app_image_tag must be the 12-character commit SHA the images were built from
+      (e.g. -e app_image_tag=12b009c38a44). There is no default and no 'latest'.
+    quiet: true
+
+- name: Preflight | Check the Kubernetes Python client
+  ansible.builtin.import_tasks: python_client.yml
+
+- name: Preflight | Check the Kubernetes context
+  ansible.builtin.import_tasks: context.yml
+
+- name: Preflight | Check the Kubernetes nodes
+  ansible.builtin.import_tasks: nodes.yml
+
+- name: Preflight | Check the images
+  ansible.builtin.include_tasks: images.yml
+  when: preflight_check_images | bool
+
+- name: Preflight | Check the SIMULATION_SECRET source
+  ansible.builtin.include_tasks: secret_source.yml
+  when: preflight_check_secret | bool
+
+- name: Preflight | Summary
+  ansible.builtin.debug:
+    msg:
+      - "PREFLIGHT PASSED"
+      - "Kubernetes client : {{ preflight_client_version }} ({{ preflight_client_python }})"
+      - "Context           : {{ k8s_context }} (active)"
+      - "Nodes Ready       : {{ preflight_node_ready.keys() | join(', ') }}"
+      - "Images            : {{ preflight_image_summary | default('not checked') }}"
+      - "SIMULATION_SECRET : {{ preflight_secret_summary | default('not checked') }}"

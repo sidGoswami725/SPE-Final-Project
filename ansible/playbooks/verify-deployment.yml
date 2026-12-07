@@ -1,0 +1,34 @@
+---
+# Read-only check that the expected version of the application is running and working. Changes nothing in
+# the cluster (the smoke test's requests are stateless).
+#
+#   ANSIBLE_CONFIG=ansible/ansible.cfg /root/.venvs/spe-ansible/bin/ansible-playbook \
+#     ansible/playbooks/verify-deployment.yml -e app_image_tag=<12-character commit SHA that should be running>
+
+- name: Verify the deployed IPL Win Predictor (read-only)
+  hosts: localhost
+  gather_facts: false
+
+  tasks:
+    - name: Preflight (cluster checks only)
+      ansible.builtin.include_role:
+        name: k8s_preflight
+      vars:
+        preflight_check_images: false
+        preflight_check_secret: false
+
+    - name: Backend | verify
+      ansible.builtin.include_role:
+        name: rollout_verify
+      vars:
+        rollout_verify_component: backend
+
+    - name: Frontend | verify
+      ansible.builtin.include_role:
+        name: rollout_verify
+      vars:
+        rollout_verify_component: frontend
+
+    - name: Smoke test through the public address
+      ansible.builtin.include_role:
+        name: smoke_test

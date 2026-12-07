@@ -1,0 +1,21 @@
+# Frontend Service. Docker Desktop publishes type LoadBalancer on the Windows host at
+# localhost:{{ frontend_public_port }}. This is the application's only external address.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ ipl_components.frontend.name }}
+  namespace: {{ k8s_namespace }}
+  labels:
+    app.kubernetes.io/name: {{ ipl_components.frontend.name }}
+    app.kubernetes.io/component: frontend
+    app.kubernetes.io/part-of: ipl-win-predictor
+    app.kubernetes.io/managed-by: ansible
+spec:
+  type: {{ frontend_service_type }}
+  selector:
+    app.kubernetes.io/name: {{ ipl_components.frontend.name }}
+  ports:
+    - name: http
+      port: {{ frontend_public_port }}
+      targetPort: http
+      protocol: TCP

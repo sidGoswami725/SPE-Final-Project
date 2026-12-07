@@ -1,0 +1,36 @@
+---
+# Automatic rollback, run from the rescue section of deploy.yml when a rollout, a rollout verification or
+# the smoke test fails. For every component whose Deployment revision changed during this run, roll back to
+# the revision recorded by record.yml (kubectl rollout undo --to-revision), wait for that rollout, and verify
+# that the previous image is serving again. Then fail the run, so the failed deployment is always reported
+# (Jenkins marks the build failed), whether or not the rollback succeeded.
+#
+# Not rolled back (documented in docs/kubernetes.md): the Secret value, the namespace and Service specs, and
+# Deployment fields outside the pod template; a component that did not exist before this run is left as is.
+#
+# Inputs: rollback_before (record.yml), rollback_failed_task and rollback_failed_msg (set by deploy.yml).
+
+- name: Rollback | Announce
+  ansible.builtin.debug:
+    msg:
+      - "DEPLOYMENT FAILED in task: {{ rollback_failed_task }}"
+      - "Reason: {{ rollback_failed_msg | truncate(600) }}"
+      - "Starting automatic rollback to the revisions recorded before this run."
+
+- name: Rollback | Reset the report
+  ansible.builtin.set_fact:
+    rollback_report: []
+    rollback_all_ok: true
+
+- name: Rollback | Roll back each component (backend first)
+  ansible.builtin.include_tasks: undo_one.yml
+  loop: [backend, frontend]
+  loop_control:
+    loop_var: rollback_component
+
+- name: Rollback | Fail the deployment
+  ansible.builtin.fail:
+    msg: >-
+      DEPLOYMENT FAILED ({{ rollback_failed_task }}): {{ rollback_failed_msg | truncate(400) }}
+      || {{ 'ROLLED BACK, previous version verified' if rollback_all_ok | bool else 'ROLLBACK INCOMPLETE - manual action needed' }}:
+      {{ rollback_report | join(' | ') }}

@@ -1,0 +1,10 @@
+---
+# Applies one component's manifests (k8s/<app_component>/) for app_image_tag.
+# Required: app_component (a key of ipl_components: backend | frontend) and app_image_tag.
+
+app_manifests:
+  - service.yaml.j2
+  - deployment.yaml.j2
+
+# Recorded in the kubernetes.io/change-cause annotation. Jenkins will pass its BUILD_NUMBER.
+app_build_number: manual

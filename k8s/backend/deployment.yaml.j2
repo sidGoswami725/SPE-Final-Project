@@ -1,0 +1,123 @@
+# Backend Deployment (FastAPI + ipl_core + champion model + Cricsheet snapshot).
+# Rendered and applied by the Ansible app_deploy role. Required: app_image_tag (12-character commit SHA).
+#
+# Probes follow the application's start-up: the model and every Cricsheet file are loaded before Uvicorn
+# accepts connections, and /health answers 503 if either failed to load.
+#   startup    /health, up to 90 s: covers loading; a pod whose model or data never loads is restarted
+#   readiness  /health: traffic only reaches replicas with the model and data loaded
+#   liveness   /version: the process answers (independent of data, so a data problem is not a restart loop)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ ipl_components.backend.name }}
+  namespace: {{ k8s_namespace }}
+  labels:
+    app.kubernetes.io/name: {{ ipl_components.backend.name }}
+    app.kubernetes.io/component: backend
+    app.kubernetes.io/part-of: ipl-win-predictor
+    app.kubernetes.io/managed-by: ansible
+    app.kubernetes.io/version: "{{ app_image_tag }}"
+  annotations:
+    # Shown by `kubectl rollout history`.
+    kubernetes.io/change-cause: "{{ app_change_cause }}"
+spec:
+  replicas: {{ backend_replicas }}
+  revisionHistoryLimit: 10
+  minReadySeconds: {{ rollout_min_ready_seconds }}
+  # A rollout without progress for this long is marked failed (ProgressDeadlineExceeded).
+  progressDeadlineSeconds: {{ backend_progress_deadline_seconds }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: {{ rollout_max_surge }}
+      maxUnavailable: {{ rollout_max_unavailable }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ ipl_components.backend.name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ ipl_components.backend.name }}
+        app.kubernetes.io/component: backend
+        app.kubernetes.io/part-of: ipl-win-predictor
+        app.kubernetes.io/version: "{{ app_image_tag }}"
+      annotations:
+        # SHA-256 of the secret value (not the value): a changed secret rolls the pods, so every replica
+        # always uses the same secret.
+        ipl-win-predictor/simulation-secret-sha256: "{{ simulation_secret_sha256 }}"
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      # Must cover the preStop delay plus Uvicorn finishing in-flight requests.
+      terminationGracePeriodSeconds: {{ termination_grace_period_seconds }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: {{ backend_run_as_user }}
+        runAsGroup: {{ backend_run_as_user }}
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: {{ ipl_components.backend.name }}
+          image: "{{ ipl_components.backend.image_repository }}:{{ app_image_tag }}"
+          imagePullPolicy: {{ image_pull_policy }}
+          ports:
+            - name: http
+              containerPort: {{ backend_container_port }}
+              protocol: TCP
+          env:
+            # HMAC key for Simulated Live cursors, from the Kubernetes Secret (Ansible today, Vault later).
+            - name: SIMULATION_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ simulation_secret_name }}
+                  key: {{ simulation_secret_key }}
+{% if backend_simulated_live_dataset_sha256 is defined %}
+            - name: SIMULATED_LIVE_DATASET_SHA256
+              value: "{{ backend_simulated_live_dataset_sha256 }}"
+{% endif %}
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 2
+            timeoutSeconds: 2
+            failureThreshold: 45
+          readinessProbe:
+            httpGet:
+              path: {{ backend_readiness_path }}
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /version
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          lifecycle:
+            # The pod leaves the Service endpoints while this runs, then receives SIGTERM.
+            preStop:
+              sleep:
+                seconds: {{ prestop_sleep_seconds }}
+          resources:
+            requests:
+              cpu: {{ backend_cpu_request }}
+              memory: {{ backend_memory_request }}
+            limits:
+              cpu: "{{ backend_cpu_limit }}"
+              memory: {{ backend_memory_limit }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            # The only writable path; the root filesystem is read-only.
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 16Mi

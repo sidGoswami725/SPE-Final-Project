@@ -1,0 +1,22 @@
+# Backend Service: internal only (ClusterIP). The browser reaches the API through the frontend's Nginx,
+# which proxies /api, /health and /version to ipl-backend:{{ backend_service_port }} (same origin).
+# No version label, so ordinary image deployments leave the Service unchanged.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ ipl_components.backend.name }}
+  namespace: {{ k8s_namespace }}
+  labels:
+    app.kubernetes.io/name: {{ ipl_components.backend.name }}
+    app.kubernetes.io/component: backend
+    app.kubernetes.io/part-of: ipl-win-predictor
+    app.kubernetes.io/managed-by: ansible
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: {{ ipl_components.backend.name }}
+  ports:
+    - name: http
+      port: {{ backend_service_port }}
+      targetPort: http
+      protocol: TCP
