@@ -3,8 +3,12 @@ import { getMatches } from "../api/client";
 import type { MatchList, MatchSummary } from "../api/types";
 import { useApi } from "../hooks/useApi";
 import { navigate, routeHash } from "../hooks/useHashRoute";
-import { formatDate, formatResult } from "../lib/format";
+import { formatResult } from "../lib/format";
+import { groupByMonth } from "../lib/matchList";
+import { teamAbbreviation } from "../lib/teams";
+import { FixtureCard, FixtureGroup } from "./matches/FixtureCard";
 import { ErrorNotice, Loading } from "./Notice";
+import { PageHeader } from "./PageHeader";
 
 const PAGE_SIZE = 48;
 
@@ -50,14 +54,12 @@ export function MatchListPage({ season, team }: { season?: number; team?: string
 
   return (
     <section aria-labelledby="matches-title">
-      <h1 id="matches-title" className="page-title">
-        Choose a match
-      </h1>
-      <p className="muted intro">
-        Every completed IPL chase from 2008 to 2025, replayed ball by ball from historical Cricsheet records.
-      </p>
+      <PageHeader eyebrow="Historical Replay · 2008–2025" title="Choose a match" id="matches-title">
+        Every completed IPL chase from 2008 to 2025, replayed ball by ball from historical Cricsheet records, with
+        the model's win probability after every ball of the chase.
+      </PageHeader>
 
-      <div className="filters" role="search">
+      <div className="toolbar" role="search">
         <label className="field">
           <span className="field__label">Season</span>
           <select
@@ -89,30 +91,31 @@ export function MatchListPage({ season, team }: { season?: number; team?: string
           </select>
         </label>
         {filtered && (
-          <button type="button" className="button button--link" onClick={() => setFilters({})}>
+          <button type="button" className="button button--link toolbar__clear" onClick={() => setFilters({})}>
             Clear filters
           </button>
         )}
-        {list.data && (
-          <span className="filters__count muted" aria-live="polite">
-            {list.data.count} {list.data.count === 1 ? "match" : "matches"}
-          </span>
-        )}
+        <div className="toolbar__meta">
+          <p className="role-legend">
+            <span className="legend-swatch legend-swatch--defend" aria-hidden="true" />
+            Batted first
+            <span className="legend-swatch legend-swatch--chase" aria-hidden="true" />
+            Chased
+          </p>
+          {list.data && (
+            <span className="toolbar__count" aria-live="polite">
+              {list.data.count} {list.data.count === 1 ? "match" : "matches"}
+            </span>
+          )}
+        </div>
       </div>
-
-      <p className="legend muted">
-        <span className="team-swatch team-swatch--defend" aria-hidden="true" />
-        Batted first
-        <span className="team-swatch team-swatch--chase legend__gap" aria-hidden="true" />
-        Chased
-      </p>
 
       {list.status === "loading" && <Loading label="Loading matches…" />}
       {list.status === "error" && (
         <ErrorNotice title="Matches could not be loaded" error={list.error} onRetry={list.retry} />
       )}
       {list.status === "success" && list.data.count === 0 && (
-        <div className="card notice">
+        <div className="notice">
           <p className="notice__title">No matches found</p>
           <p>
             {filtered
@@ -128,13 +131,15 @@ export function MatchListPage({ season, team }: { season?: number; team?: string
       )}
       {list.status === "success" && list.data.count > 0 && (
         <>
-          <ul className="match-grid">
-            {list.data.matches.slice(0, visibleCount).map((m) => (
-              <li key={m.match_id}>
-                <MatchCard match={m} />
-              </li>
-            ))}
-          </ul>
+          {groupByMonth(list.data.matches.slice(0, visibleCount)).map((group) => (
+            <FixtureGroup key={group.key} label={group.label} count={group.items.length}>
+              {group.items.map((m) => (
+                <li key={m.match_id}>
+                  <MatchCard match={m} />
+                </li>
+              ))}
+            </FixtureGroup>
+          ))}
           {visibleCount < list.data.matches.length && (
             <div className="more">
               <button
@@ -153,30 +158,24 @@ export function MatchListPage({ season, team }: { season?: number; team?: string
 }
 
 function MatchCard({ match }: { match: MatchSummary }) {
-  const result = formatResult(match);
+  // the result with team abbreviations, so it fits one line; the full names are in the card above
+  const result = formatResult({ winner: match.winner ? teamAbbreviation(match.winner) : null, win_by: match.win_by });
   return (
-    <a className="match-card" href={routeHash({ page: "match", matchId: match.match_id })}>
-      <span className="match-card__meta">
-        {formatDate(match.date)} · Season {match.season}
-      </span>
-      <span className="match-card__teams">
-        <span className="match-card__team">
-          <span className="team-swatch team-swatch--defend" aria-hidden="true" />
-          {match.defending_team}
-        </span>
-        <span className="match-card__vs">v</span>
-        <span className="match-card__team">
-          <span className="team-swatch team-swatch--chase" aria-hidden="true" />
-          {match.chasing_team}
-        </span>
-      </span>
-      <span className="match-card__venue">{match.venue}</span>
-      <span className="match-card__footer">
-        <span>
-          Chase target <strong>{match.target}</strong>
-        </span>
-        {result && <span className="match-card__result">{result}</span>}
-      </span>
-    </a>
+    <FixtureCard
+      href={routeHash({ page: "match", matchId: match.match_id })}
+      date={match.date}
+      venue={match.venue}
+      city={match.city}
+      teams={match.teams}
+      sides={{ battingFirst: match.defending_team, chasing: match.chasing_team }}
+      footer={
+        <>
+          <span>
+            Target <strong className="tabular">{match.target}</strong>
+          </span>
+          {result && <span className="fixture__result">{result}</span>}
+        </>
+      }
+    />
   );
 }

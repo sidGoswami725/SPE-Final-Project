@@ -3,7 +3,7 @@ import { ApiError } from "../api/client";
 
 export function Loading({ label }: { label: string }) {
   return (
-    <div className="card notice" role="status" aria-live="polite">
+    <div className="notice" role="status" aria-live="polite">
       <span className="spinner" aria-hidden="true" />
       {label}
     </div>
@@ -24,7 +24,7 @@ export function ErrorNotice({
 }) {
   const notFound = error instanceof ApiError && error.status === 404;
   return (
-    <div className="card notice notice--error" role="alert">
+    <div className="notice notice--error" role="alert">
       <p className="notice__title">{title}</p>
       <p>{notFound ? "This match is not available for replay." : error.message}</p>
       {onRetry && !notFound && (

@@ -1,8 +1,9 @@
 """The replayable matches: every Cricsheet file in the data directory, parsed once at startup with ipl_core.
 
 A match is served only if ipl_core marks it usable (`Match.excluded_reason is None`: no ties, no-results,
-DLS or reduced-overs matches, complete data) and its season is in the train, validation or test split.
-The 2026 hold-out season is never served, so it stays untouched for later evaluation.
+DLS or reduced-overs matches, complete data) and its season is in the store's splits. Historical Replay
+uses the default (train, validation and test): the 2026 season is never served there. Simulated Live
+(`app.simulation`) loads a separate store of the 2026 split only.
 """
 
 from __future__ import annotations
@@ -26,8 +27,11 @@ class MatchStore:
     skipped: dict[str, str] = field(default_factory=dict)     # file name -> why it is not served
 
     @classmethod
-    def load(cls, directory: Path) -> MatchStore:
-        """Parse every `*.json` file in `directory`. Raises FileNotFoundError if the directory is missing."""
+    def load(cls, directory: Path, splits: tuple[str, ...] = SERVED_SPLITS) -> MatchStore:
+        """Parse every `*.json` file in `directory` and keep the usable matches of `splits`.
+
+        Raises FileNotFoundError if the directory is missing.
+        """
         directory = Path(directory)
         if not directory.is_dir():
             raise FileNotFoundError(f"replay data directory not found: {directory}")
@@ -39,7 +43,7 @@ class MatchStore:
                 skipped[path.name] = f"unreadable: {exc}"
                 log.warning("skipping %s: %s", path.name, exc)
                 continue
-            reason = _not_served_reason(match)
+            reason = _not_served_reason(match, splits)
             if reason:
                 skipped[path.name] = reason
             else:
@@ -60,13 +64,13 @@ class MatchStore:
         return list(found)
 
 
-def _not_served_reason(match: Match) -> str | None:
+def _not_served_reason(match: Match, splits: tuple[str, ...]) -> str | None:
     if match.excluded_reason is not None:
         return f"excluded: {match.excluded_reason}"
     try:
         split = split_for_season(match.season)
     except ValueError:
         return f"season {match.season} is outside the frozen splits"
-    if split not in SERVED_SPLITS:
+    if split not in splits:
         return f"season {match.season} is in the {split} split"
     return None

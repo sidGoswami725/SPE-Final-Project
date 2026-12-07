@@ -16,9 +16,28 @@ from app.predict import check_state
 from app.replay import Replay, Step
 
 
-def overs(legal_balls: int) -> str:
-    """Cricket notation for legal balls bowled: 15 -> "2.3"."""
-    return f"{legal_balls // 6}.{legal_balls % 6}"
+def overs(last: Delivery | None) -> str:
+    """Overs bowled in an innings after its latest delivery `last` (None before the first ball): "2.3".
+
+    Read from the delivery's own Cricsheet position, not from a count of legal balls: completed overs come from
+    `over`, and the legal balls bowled in the current over from `ball_in_over` (ipl_core: legal balls already
+    bowled in this over + 1, so one less for a wide or no-ball). An over is complete after its sixth legal ball
+    ("12.0"). A legal-ball total divided by six is wrong when an umpire miscounted an over: after a recorded
+    7-ball over it reads one ball ahead ("12.1" at the end of the 12th over), after a 5-ball over one ball
+    behind. Labels such as "11.7" for the seventh ball of an over stay as recorded; legal-ball counts and model
+    features are unaffected.
+    """
+    if last is None:
+        return "0.0"
+    legal_in_over = last.ball_in_over if last.is_legal else last.ball_in_over - 1
+    if legal_in_over >= 6:
+        return f"{last.over + 1}.0"
+    return f"{last.over}.{legal_in_over}"
+
+
+def innings_overs(inn: Innings) -> str:
+    """Overs bowled in an innings so far (all of it, or the part revealed)."""
+    return overs(inn.deliveries[-1] if inn.deliveries else None)
 
 
 class HealthResponse(BaseModel):
@@ -76,7 +95,7 @@ class InningsSummary(BaseModel):
     @classmethod
     def of(cls, inn: Innings, target: int | None) -> InningsSummary:
         return cls(number=inn.number, batting_team=inn.batting_team, bowling_team=inn.bowling_team,
-                   runs=inn.runs, wickets=inn.wickets_fallen, overs=overs(inn.legal_balls),
+                   runs=inn.runs, wickets=inn.wickets_fallen, overs=innings_overs(inn),
                    legal_balls=inn.legal_balls, deliveries=len(inn.deliveries),
                    extras=sum(d.runs_extras for d in inn.deliveries), target=target)
 
@@ -159,7 +178,7 @@ class ReplayStep(BaseModel):
     def of(cls, step: Step) -> ReplayStep:
         s = step.state
         return cls(state_index=s.state_index, batting_team=s.batting_team, bowling_team=s.bowling_team,
-                   score=s.runs, wickets=s.wickets_fallen, overs=overs(s.legal_balls_bowled),
+                   score=s.runs, wickets=s.wickets_fallen, overs=overs(step.delivery),
                    legal_balls_bowled=s.legal_balls_bowled, target=s.target, runs_remaining=s.runs_remaining,
                    balls_remaining=s.balls_remaining, wickets_remaining=s.wickets_remaining,
                    current_run_rate=s.current_run_rate, required_run_rate=s.required_run_rate,
@@ -178,7 +197,7 @@ class HistoryPoint(BaseModel):
     @classmethod
     def of(cls, step: Step) -> HistoryPoint:
         s = step.state
-        return cls(state_index=s.state_index, overs=overs(s.legal_balls_bowled), score=s.runs,
+        return cls(state_index=s.state_index, overs=overs(step.delivery), score=s.runs,
                    wickets=s.wickets_fallen, event=delivery_label(step.delivery) if step.delivery else None,
                    win_probability=step.win_probability)
 
