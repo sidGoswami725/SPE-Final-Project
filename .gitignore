@@ -22,6 +22,9 @@ data/raw/
 data/interim/
 data/processed/
 *.zip
+# Exception: the checksum-pinned Cricsheet snapshot the backend image is built from
+# (data/snapshots/README.md). Only files named in data/manifest.yaml belong here.
+!data/snapshots/*.zip
 
 # ---------------------------------------------------------------
 # Model artifacts — only versioned bundles under models/ are tracked.
