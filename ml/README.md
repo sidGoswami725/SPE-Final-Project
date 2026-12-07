@@ -15,6 +15,8 @@ does not use it. Cricket logic and features live in `ipl_core`, so these scripts
 | `modeling.py`, `model_report.py` | M4 | Guarded data loading, Pipelines, weights, analyses; plots and report tables |
 | `configs/m4.yaml` | M4 | The M4 experiment: seed, grids, weighting experiment, analysis groups |
 | `package_bundle.py` | M5 | Package the frozen M4 model (byte copy, checksum-verified) as `models/<version>/`; `--set-champion` updates `models/champion.json` |
+| `evaluate_holdout.py` | M8.2 | One-time evaluation of the champion on the 2026 season (`--reproduce` re-checks it; `--write-report` re-renders the report from the record) |
+| `adaptive_experiment.py`, `adaptive_report.py`, `configs/m8-adaptive.yaml` | M8.2.1 | Research-only chronological adaptation experiment on 2026, pre-registered; run once (`--reproduce`, `--write-report` as above) |
 
 ## Regenerating the datasets
 
@@ -41,6 +43,8 @@ always produce byte-identical files (no timestamps; floats written with Python's
 | `validation.json` | Result of every validation check |
 
 Split by season, whole matches only: train 2008–2022, validation 2023, test 2024–2025, extra hold-out 2026.
+The 2026 split keeps the name `holdout` in files and code, but since M8.2 it has been evaluated once and is
+the simulated-live demonstration set (see below).
 
 State columns: `match_id`, `date`, `split`, `state_index`, `delivery_seq` and `actual_delivery` trace each row
 to its source delivery. `target`, `runs`, `legal_balls_bowled`, `wickets_fallen`, `declared_unavailable` and
@@ -69,3 +73,61 @@ python ml/evaluate_test.py --reproduce  # confirm the recorded test results are 
   a second evaluation, and `train_models.py` refuses to run for an experiment whose test set was evaluated.
   A new experiment needs a new config with a new `experiment` name and `output_dir`.
 - The 2026 hold-out (`holdout.csv`) cannot be loaded by the M4 code.
+
+## One-time 2026 evaluation (M8.2)
+
+```bash
+python ml/evaluate_holdout.py                  # ONCE: the champion on the 70 usable 2026 matches
+python ml/evaluate_holdout.py --reproduce      # recompute everything; must equal the record; writes nothing
+python ml/evaluate_holdout.py --write-report   # re-render the report and figure from the record (no data read)
+```
+
+The champion `20261205-lr-3c091d5c8cc8` was evaluated on 2026 once, on 2026-12-07, before any 2026 match is
+used in the simulated-live demo. Results: `ml/reports/m8-holdout-report.md`. The proposed contract change is
+`ml/reports/contracts-rev8-text.md`.
+
+- **Inputs are verified before any prediction:**
+  - the snapshot archive and its contents against `data/manifest.yaml`;
+  - the extracted 2026 files against the archive;
+  - the M3 build against the manifest recorded in the bundle;
+  - eligibility: `ipl_core` and the M3 build must both give 74 matches, 70 usable, and the four agreed
+    exclusions, or the script stops;
+  - every 2026 state, recomputed with `ipl_core.states`;
+  - the champion, which must be the exact file M4 evaluated on test.
+- **Same methodology as M4.** It uses `configs/m4.yaml` (read only), `ipl_core.metrics`, the training base
+  rate and the match-level bootstrap. Predictions go through `ipl_core.model.Bundle.predict_proba`, the
+  backend's path.
+- **Run once.** The record `ml/reports/m8-holdout-results.json` is tracked, so even a fresh clone refuses a
+  second evaluation. Nothing is trained, tuned or selected, and the bundle is not changed. `modeling.load_split`
+  still refuses the hold-out; only this script and the M8.2.1 experiment read it, through
+  `modeling._read_split`.
+- **Not independent evidence afterwards.** From now on 2026 is the simulated-live demonstration set. Do not
+  use it to choose or tune any model.
+- **Outputs:**
+  - `ml/reports/m8-holdout-results.json` (the record);
+  - `ml/reports/m8-holdout-report.md` and `ml/reports/figures/m8/holdout-calibration.png`;
+  - the state-level predictions in the gitignored `ml/outputs/m8-holdout/`.
+
+## Chronological adaptation experiment (M8.2.1, research only)
+
+```bash
+python ml/adaptive_experiment.py                  # ONCE: train, shadow, gate and score the candidates
+python ml/adaptive_experiment.py --reproduce      # rerun in memory; must equal the record; writes nothing
+python ml/adaptive_experiment.py --write-report   # re-render the report and figures from the record
+```
+
+Does retraining on completed 2026 matches improve predictions on later 2026 matches? Results:
+`ml/reports/m8-adaptive-report.md`. The proposed contract change is `ml/reports/contracts-rev9-text.md`.
+
+- **Pre-registered.** `configs/m8-adaptive.yaml` (five date blocks W0–W4, candidate training data, promotion
+  thresholds) was frozen before any candidate was trained. The record stores its SHA-256, and `--reproduce`
+  refuses to compare against a changed config. The tracked record `ml/reports/m8-adaptive-results.json` makes a
+  second run refuse. A different design needs a new experiment name, config and output directory.
+- **Strategies on the same W1–W4 matches:** A, the frozen champion; B, gated: candidate C_k shadows block k
+  and serves from block k+1 only after passing the gate (W4's gate is report-only); C, always retrain: C_k
+  serves block k.
+- **Candidates** C1–C4 use the champion's exact configuration, fitted on the train split (≤ 2022) plus every
+  usable 2026 match dated before their block. A fit with no 2026 data reproduces the champion exactly.
+- **Research only.** Candidates, state-level predictions and the event log go to the gitignored
+  `ml/outputs/m8-adaptive/`, never to `models/`. No candidate becomes the champion.
+- **Outputs:** the record; the report and `ml/reports/figures/m8-adaptive/` (four reliability diagrams).
