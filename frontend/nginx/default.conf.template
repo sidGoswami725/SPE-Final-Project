@@ -1,0 +1,44 @@
+# Rendered at container start by the Nginx image's envsubst step (only ${BACKEND_UPSTREAM} is
+# substituted; Nginx's own $variables are left alone).
+server {
+    listen 8080;
+    server_name _;
+    root /usr/share/nginx/html;
+    index index.html;
+    server_tokens off;
+
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header Referrer-Policy "same-origin" always;
+
+    gzip on;
+    gzip_types text/css application/javascript application/json image/svg+xml;
+
+    # Same-origin API: the browser calls /api/..., /health and /version on this server.
+    location ~ ^/(api/|health$|version$) {
+        proxy_pass http://${BACKEND_UPSTREAM};
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Request-ID $request_id;
+        proxy_connect_timeout 5s;
+        proxy_read_timeout 30s;
+    }
+
+    # Hashed build assets never change for a given file name.
+    location /assets/ {
+        expires 1y;
+        access_log off;
+    }
+
+    # The app routes with URL hashes, so every page is index.html; never cache it, so a new
+    # deployment is visible on refresh.
+    location = /index.html {
+        expires -1;
+    }
+
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+}

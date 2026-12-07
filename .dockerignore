@@ -1,0 +1,26 @@
+# Build context of backend/Dockerfile is the repository root. Allowlist: send only what the image
+# needs, so local virtualenvs, node_modules, reports, .env files and other secrets never reach a build.
+# (frontend/Dockerfile uses frontend/ as its own context and frontend/.dockerignore.)
+*
+!backend/app/
+!backend/tests/
+!backend/requirements.txt
+!backend/requirements-dev.txt
+!ipl_core/
+!ml/
+!models/
+!data/manifest.yaml
+!data/fixtures/
+!data/snapshots/
+!scripts/prepare_dataset.py
+!.gitignore
+
+# Never include generated or local files, even inside allowed directories.
+**/__pycache__
+**/*.pyc
+**/.pytest_cache
+**/*.egg-info
+ml/outputs/
+# Never include secrets: .env files (Compose runtime secret, local overrides), wherever they are.
+**/.env
+**/.env.*

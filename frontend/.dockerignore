@@ -1,0 +1,11 @@
+# Build context of frontend/Dockerfile. Dependencies are installed inside the image from
+# package-lock.json; never send host-built output or host node_modules (platform-specific binaries).
+node_modules
+dist
+coverage
+*.log
+# Never send .env files (Vite would bake VITE_* values into the bundle).
+**/.env
+**/.env.*
+Dockerfile
+.dockerignore
