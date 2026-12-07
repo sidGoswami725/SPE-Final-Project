@@ -39,6 +39,12 @@ def load_split(data_dir: Path, split: str) -> pd.DataFrame:
     """Training/evaluation rows of one split, checked: non-terminal, labelled, from that split only."""
     if split not in M4_SPLITS:
         raise ValueError(f"split {split!r} is not used in M4 (allowed: {M4_SPLITS}); the 2026 hold-out stays untouched")
+    return _read_split(data_dir, split)
+
+
+def _read_split(data_dir: Path, split: str) -> pd.DataFrame:
+    """The checked rows of any split, with no split policy. Training, selection and test code call
+    `load_split`, which refuses the hold-out; only the one-time ml/evaluate_holdout.py reads it here."""
     manifest = json.loads((data_dir / "manifest.json").read_text())
     if manifest["feature_version"] != FEATURE_VERSION or manifest["feature_columns"] != list(FEATURE_COLUMNS):
         raise ValueError(f"{data_dir} was built for feature version {manifest['feature_version']}, "

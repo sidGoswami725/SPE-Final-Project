@@ -1,0 +1,2103 @@
+{
+  "evaluation": "M8.2 one-time evaluation of the champion on the 2026 extra hold-out",
+  "policy": "Evaluated exactly once with the M4 champion; afterwards 2026 is the simulated-live demonstration set, not an untouched hold-out (contract revision 8). Not used for training, tuning, selection or the quality gate.",
+  "evaluated_at": "2026-12-07T01:32:12Z",
+  "champion": {
+    "version": "20261205-lr-3c091d5c8cc8",
+    "algorithm": "logistic_regression",
+    "config_id": "logistic_regression|state|scaler=standard|C=0.001",
+    "model_sha256": "sha256:3c091d5c8cc8a1011044a0815f3f0f4ca5e4d193a59c340567165cf15b59576a",
+    "training_seasons": [
+      2008,
+      2022
+    ],
+    "selected_on": [
+      2023
+    ],
+    "tested_on": [
+      2024,
+      2025
+    ],
+    "champion_pointer": "models/champion.json"
+  },
+  "methodology": {
+    "config": "ml/configs/m4.yaml",
+    "config_sha256": "sha256:85199444ba30324accd7373bf0f7d49c4300f1d3e7ad9b250016dcd4c7acfadb",
+    "metrics": "ipl_core.metrics.evaluate over non-terminal states (contract section 1 'Metrics')",
+    "primary": "match-weighted log-loss",
+    "accuracy_threshold": 0.5,
+    "calibration_bins": 10,
+    "bootstrap_resamples": 2000,
+    "seed": 20261205,
+    "base_rate": 0.5496688741721855,
+    "prediction_path": "ipl_core.model.Bundle.predict_proba (identical to pipeline.predict_proba)"
+  },
+  "integrity": {
+    "snapshot": {
+      "archive": "data/raw/ipl_json-20261202.zip",
+      "archive_sha256": "sha256:46ff2f5e41147510a55502e52ea8761b216a319974cad907d6ff2d8c2d4be495",
+      "contents_sha256": "sha256:924c5d61ea2be49988bb8303c2657cdedeead38aef1efafba931ef200bdbcf32",
+      "json_files": 1243,
+      "extracted_dir": "data/raw/ipl_json",
+      "extracted_2026_files_identical": 74
+    },
+    "dataset": {
+      "dir": "data/processed/states-v2",
+      "manifest_sha256": "sha256:c512286cfa41c3e15ef7a24c5e3236bc5826c405fa2126938f99f6787c0abef0",
+      "holdout_csv_sha256": "sha256:a0a58d67e0bfba0d2557482cc611522e1f9bca328313c8c07e133ad3adebc36a",
+      "holdout_rows": 8081
+    },
+    "eligibility": {
+      "season": 2026,
+      "matches": 74,
+      "usable": 70,
+      "excluded": [
+        {
+          "match_id": "1527685",
+          "date": "2026-04-06",
+          "reasons": [
+            "no_result",
+            "incomplete_data"
+          ]
+        },
+        {
+          "match_id": "1527686",
+          "date": "2026-04-07",
+          "reasons": [
+            "reduced_overs"
+          ]
+        },
+        {
+          "match_id": "1529281",
+          "date": "2026-04-26",
+          "reasons": [
+            "tie"
+          ]
+        },
+        {
+          "match_id": "1529293",
+          "date": "2026-05-07",
+          "reasons": [
+            "dls_or_revised_target",
+            "reduced_overs"
+          ]
+        }
+      ],
+      "chase_won_matches": 45,
+      "chase_lost_matches": 25
+    },
+    "states": {
+      "states": 8081,
+      "terminal_states": 70,
+      "recomputed_with": "ipl_core.states.match_states (every value equal; floats within 1e-12)"
+    }
+  },
+  "counts": {
+    "matches_in_season": 74,
+    "matches_excluded": 4,
+    "matches_evaluated": 70,
+    "chase_won_matches": 45,
+    "chase_lost_matches": 25,
+    "states_evaluated": 8081,
+    "terminal_states_not_scored": 70,
+    "label_1_states": 5097,
+    "label_0_states": 2984,
+    "mean_states_per_match": 115.44285714285714
+  },
+  "metrics": {
+    "logistic_regression": {
+      "match_weighted": {
+        "log_loss": 0.39682015873870613,
+        "brier": 0.1261710534202904,
+        "accuracy": 0.8139354129129738
+      },
+      "state_weighted": {
+        "log_loss": 0.40913536236593645,
+        "brier": 0.13089941995349355,
+        "accuracy": 0.8053458730355154
+      },
+      "n_matches": 70,
+      "n_states": 8081,
+      "ece": {
+        "state_weighted": 0.15755891817136536,
+        "match_weighted": 0.15547163713737316
+      },
+      "calibration": [
+        {
+          "bin": "0.0-0.1",
+          "count": 1297,
+          "mean_predicted": 0.048373561986027304,
+          "observed": 0.03392444101773323
+        },
+        {
+          "bin": "0.1-0.2",
+          "count": 872,
+          "mean_predicted": 0.1457890777324599,
+          "observed": 0.16972477064220184
+        },
+        {
+          "bin": "0.2-0.3",
+          "count": 632,
+          "mean_predicted": 0.25023526678882096,
+          "observed": 0.38449367088607594
+        },
+        {
+          "bin": "0.3-0.4",
+          "count": 686,
+          "mean_predicted": 0.3507860283627412,
+          "observed": 0.6224489795918368
+        },
+        {
+          "bin": "0.4-0.5",
+          "count": 664,
+          "mean_predicted": 0.4525054567612743,
+          "observed": 0.7650602409638554
+        },
+        {
+          "bin": "0.5-0.6",
+          "count": 682,
+          "mean_predicted": 0.5484707623126999,
+          "observed": 0.8181818181818182
+        },
+        {
+          "bin": "0.6-0.7",
+          "count": 694,
+          "mean_predicted": 0.6499899235428444,
+          "observed": 0.9020172910662824
+        },
+        {
+          "bin": "0.7-0.8",
+          "count": 831,
+          "mean_predicted": 0.7523902815355598,
+          "observed": 0.98676293622142
+        },
+        {
+          "bin": "0.8-0.9",
+          "count": 1071,
+          "mean_predicted": 0.848737261043966,
+          "observed": 1.0
+        },
+        {
+          "bin": "0.9-1.0",
+          "count": 652,
+          "mean_predicted": 0.9397903246064027,
+          "observed": 1.0
+        }
+      ]
+    },
+    "base_rate": {
+      "match_weighted": {
+        "log_loss": 0.6696295513827873,
+        "brier": 0.23827589015519343,
+        "accuracy": 0.6428571428571429
+      },
+      "state_weighted": {
+        "log_loss": 0.6720451418286334,
+        "brier": 0.23947970203298594,
+        "accuracy": 0.6307387699542136
+      },
+      "n_matches": 70,
+      "n_states": 8081,
+      "ece": {
+        "state_weighted": 0.08106989578198076,
+        "match_weighted": 0.09318826868494978
+      },
+      "calibration": [
+        {
+          "bin": "0.0-0.1",
+          "count": 0,
+          "mean_predicted": null,
+          "observed": null
+        },
+        {
+          "bin": "0.1-0.2",
+          "count": 0,
+          "mean_predicted": null,
+          "observed": null
+        },
+        {
+          "bin": "0.2-0.3",
+          "count": 0,
+          "mean_predicted": null,
+          "observed": null
+        },
+        {
+          "bin": "0.3-0.4",
+          "count": 0,
+          "mean_predicted": null,
+          "observed": null
+        },
+        {
+          "bin": "0.4-0.5",
+          "count": 0,
+          "mean_predicted": null,
+          "observed": null
+        },
+        {
+          "bin": "0.5-0.6",
+          "count": 8081,
+          "mean_predicted": 0.5496688741722329,
+          "observed": 0.6307387699542136
+        },
+        {
+          "bin": "0.6-0.7",
+          "count": 0,
+          "mean_predicted": null,
+          "observed": null
+        },
+        {
+          "bin": "0.7-0.8",
+          "count": 0,
+          "mean_predicted": null,
+          "observed": null
+        },
+        {
+          "bin": "0.8-0.9",
+          "count": 0,
+          "mean_predicted": null,
+          "observed": null
+        },
+        {
+          "bin": "0.9-1.0",
+          "count": 0,
+          "mean_predicted": null,
+          "observed": null
+        }
+      ]
+    }
+  },
+  "intervals": {
+    "log_loss": {
+      "mean": 0.3968201587387062,
+      "ci95": [
+        0.32772260086362553,
+        0.46484320974718163
+      ]
+    },
+    "brier": {
+      "mean": 0.1261710534202904,
+      "ci95": [
+        0.09896666669308118,
+        0.15326781432054062
+      ]
+    },
+    "accuracy": {
+      "mean": 0.8139354129129738,
+      "ci95": [
+        0.7620751511132567,
+        0.8662556203512282
+      ]
+    }
+  },
+  "vs_base_rate": {
+    "log_loss": {
+      "difference": -0.2728093926440812,
+      "ci95": [
+        -0.3532557026884428,
+        -0.19191680667928954
+      ],
+      "share_below_zero": 1.0,
+      "matches": 70
+    },
+    "brier": {
+      "difference": -0.11210483673490307,
+      "ci95": [
+        -0.1460702228424156,
+        -0.07838234259702163
+      ],
+      "share_below_zero": 1.0,
+      "matches": 70
+    }
+  },
+  "groups": {
+    "logistic_regression": {
+      "stage": [
+        {
+          "group": "powerplay (overs 1-6)",
+          "n_states": 2643,
+          "n_matches": 70,
+          "mean_predicted": 0.3998073900267178,
+          "observed": 0.6394248959515701,
+          "log_loss": 0.5925789830705702,
+          "brier": 0.20447398017521023,
+          "accuracy": 0.6757472569050321
+        },
+        {
+          "group": "middle (overs 7-15)",
+          "n_states": 3868,
+          "n_matches": 70,
+          "mean_predicted": 0.5197796557054285,
+          "observed": 0.6370217166494312,
+          "log_loss": 0.3450484049756169,
+          "brier": 0.1039629393876011,
+          "accuracy": 0.8492761116856257
+        },
+        {
+          "group": "death (overs 16-20)",
+          "n_states": 1570,
+          "n_matches": 65,
+          "mean_predicted": 0.5057635426367768,
+          "observed": 0.6006369426751592,
+          "log_loss": 0.2582097965464539,
+          "brier": 0.07340435254131235,
+          "accuracy": 0.9152866242038217
+        }
+      ],
+      "wickets_remaining": [
+        {
+          "group": "10-8",
+          "n_states": 4353,
+          "n_matches": 70,
+          "mean_predicted": 0.5559297626894294,
+          "observed": 0.760854583046175,
+          "log_loss": 0.4831002754225224,
+          "brier": 0.1586397447630721,
+          "accuracy": 0.757408683666437
+        },
+        {
+          "group": "7-5",
+          "n_states": 2849,
+          "n_matches": 64,
+          "mean_predicted": 0.45492540109995416,
+          "observed": 0.5651105651105651,
+          "log_loss": 0.34496801518733183,
+          "brier": 0.10425109262285422,
+          "accuracy": 0.8571428571428571
+        },
+        {
+          "group": "4-3",
+          "n_states": 641,
+          "n_matches": 29,
+          "mean_predicted": 0.2171578801292229,
+          "observed": 0.2667706708268331,
+          "log_loss": 0.3258168339388325,
+          "brier": 0.1053388677308501,
+          "accuracy": 0.8346333853354134
+        },
+        {
+          "group": "2-1",
+          "n_states": 238,
+          "n_matches": 18,
+          "mean_predicted": 0.025228891450691255,
+          "observed": 0.01680672268907563,
+          "log_loss": 0.04884411151847169,
+          "brier": 0.0113690192963915,
+          "accuracy": 0.9831932773109243
+        }
+      ],
+      "required_run_rate": [
+        {
+          "group": "< 6",
+          "n_states": 646,
+          "n_matches": 41,
+          "mean_predicted": 0.901175769991089,
+          "observed": 1.0,
+          "log_loss": 0.10720081165080672,
+          "brier": 0.01450992362715664,
+          "accuracy": 1.0
+        },
+        {
+          "group": "6-8",
+          "n_states": 1472,
+          "n_matches": 45,
+          "mean_predicted": 0.7940414887248615,
+          "observed": 0.9932065217391305,
+          "log_loss": 0.24681974665572068,
+          "brier": 0.05779520117771292,
+          "accuracy": 0.96875
+        },
+        {
+          "group": "8-10",
+          "n_states": 1875,
+          "n_matches": 45,
+          "mean_predicted": 0.5821058304506863,
+          "observed": 0.888,
+          "log_loss": 0.5538068918884703,
+          "brier": 0.18764581683126388,
+          "accuracy": 0.6997333333333333
+        },
+        {
+          "group": "10-12",
+          "n_states": 1994,
+          "n_matches": 46,
+          "mean_predicted": 0.3710097973981438,
+          "observed": 0.5546639919759278,
+          "log_loss": 0.6620140752463559,
+          "brier": 0.23319483416171455,
+          "accuracy": 0.6123370110330993
+        },
+        {
+          "group": "12-15",
+          "n_states": 1231,
+          "n_matches": 37,
+          "mean_predicted": 0.15275802196938196,
+          "observed": 0.15597075548334688,
+          "log_loss": 0.31856202667793365,
+          "brier": 0.09326031843546347,
+          "accuracy": 0.8805848903330625
+        },
+        {
+          "group": "15-20",
+          "n_states": 463,
+          "n_matches": 27,
+          "mean_predicted": 0.15050517770420513,
+          "observed": 0.05183585313174946,
+          "log_loss": 0.20385428621627558,
+          "brier": 0.05382641875840748,
+          "accuracy": 0.9352051835853131
+        },
+        {
+          "group": ">= 20",
+          "n_states": 400,
+          "n_matches": 22,
+          "mean_predicted": 0.05321948200855053,
+          "observed": 0.005,
+          "log_loss": 0.07168523546176939,
+          "brier": 0.01699694022792194,
+          "accuracy": 0.965
+        }
+      ]
+    },
+    "base_rate": {
+      "stage": [
+        {
+          "group": "powerplay (overs 1-6)",
+          "n_states": 2643,
+          "n_matches": 70,
+          "mean_predicted": 0.5496688741721856,
+          "observed": 0.6394248959515701,
+          "log_loss": 0.6703137111209971,
+          "brier": 0.2386168418345631,
+          "accuracy": 0.6394248959515701
+        },
+        {
+          "group": "middle (overs 7-15)",
+          "n_states": 3868,
+          "n_matches": 70,
+          "mean_predicted": 0.5496688741721856,
+          "observed": 0.6370217166494312,
+          "log_loss": 0.6707927438268103,
+          "brier": 0.23885556825530965,
+          "accuracy": 0.6370217166494312
+        },
+        {
+          "group": "death (overs 16-20)",
+          "n_states": 1570,
+          "n_matches": 65,
+          "mean_predicted": 0.5496688741721857,
+          "observed": 0.6006369426751592,
+          "log_loss": 0.678045426434289,
+          "brier": 0.24246994977591999,
+          "accuracy": 0.6006369426751592
+        }
+      ],
+      "wickets_remaining": [
+        {
+          "group": "10-8",
+          "n_states": 4353,
+          "n_matches": 70,
+          "mean_predicted": 0.5496688741721855,
+          "observed": 0.760854583046175,
+          "log_loss": 0.6461087791281401,
+          "brier": 0.22655429013642675,
+          "accuracy": 0.760854583046175
+        },
+        {
+          "group": "7-5",
+          "n_states": 2849,
+          "n_matches": 64,
+          "mean_predicted": 0.5496688741721856,
+          "observed": 0.5651105651105651,
+          "log_loss": 0.6851270023938298,
+          "brier": 0.24599906013002806,
+          "accuracy": 0.5651105651105651
+        },
+        {
+          "group": "4-3",
+          "n_states": 641,
+          "n_matches": 29,
+          "mean_predicted": 0.5496688741721855,
+          "observed": 0.2667706708268331,
+          "log_loss": 0.7445959594888816,
+          "brier": 0.27563547346946404,
+          "accuracy": 0.2667706708268331
+        },
+        {
+          "group": "2-1",
+          "n_states": 238,
+          "n_matches": 18,
+          "mean_predicted": 0.5496688741721856,
+          "observed": 0.01680672268907563,
+          "log_loss": 0.7944219988216694,
+          "brier": 0.30046632924473554,
+          "accuracy": 0.01680672268907563
+        }
+      ],
+      "required_run_rate": [
+        {
+          "group": "< 6",
+          "n_states": 646,
+          "n_matches": 41,
+          "mean_predicted": 0.5496688741721856,
+          "observed": 1.0,
+          "log_loss": 0.5984392290183251,
+          "brier": 0.2027981228893476,
+          "accuracy": 1.0
+        },
+        {
+          "group": "6-8",
+          "n_states": 1472,
+          "n_matches": 45,
+          "mean_predicted": 0.5496688741721856,
+          "observed": 0.9932065217391305,
+          "log_loss": 0.5997933927589694,
+          "brier": 0.20347297172320525,
+          "accuracy": 0.9932065217391305
+        },
+        {
+          "group": "8-10",
+          "n_states": 1875,
+          "n_matches": 45,
+          "mean_predicted": 0.5496688741721856,
+          "observed": 0.888,
+          "log_loss": 0.6207645141118386,
+          "brier": 0.21392395070391945,
+          "accuracy": 0.888
+        },
+        {
+          "group": "10-12",
+          "n_states": 1994,
+          "n_matches": 46,
+          "mean_predicted": 0.5496688741721856,
+          "observed": 0.5546639919759278,
+          "log_loss": 0.6872093481391967,
+          "brier": 0.24703679918313096,
+          "accuracy": 0.5546639919759278
+        },
+        {
+          "group": "12-15",
+          "n_states": 1231,
+          "n_matches": 37,
+          "mean_predicted": 0.5496688741721855,
+          "observed": 0.15597075548334688,
+          "log_loss": 0.7666820282244003,
+          "brier": 0.2866420875764286,
+          "accuracy": 0.15597075548334688
+        },
+        {
+          "group": "15-20",
+          "n_states": 463,
+          "n_matches": 27,
+          "mean_predicted": 0.5496688741721856,
+          "observed": 0.05183585313174946,
+          "log_loss": 0.7874395405742524,
+          "brier": 0.29698661430009987,
+          "accuracy": 0.05183585313174946
+        },
+        {
+          "group": ">= 20",
+          "n_states": 400,
+          "n_matches": 22,
+          "mean_predicted": 0.5496688741721856,
+          "observed": 0.005,
+          "log_loss": 0.7967754671257135,
+          "brier": 0.3016391824919945,
+          "accuracy": 0.005
+        }
+      ]
+    }
+  },
+  "venues": {
+    "logistic_regression": {
+      "unseen_venues": [
+        {
+          "venue": "Barsapara Cricket Stadium, Guwahati",
+          "n_matches": 2,
+          "n_states": 184,
+          "match_weighted": {
+            "log_loss": 0.19441201509097314,
+            "brier": 0.054798614933612544,
+            "accuracy": 0.9
+          },
+          "state_weighted": {
+            "log_loss": 0.22533575584730264,
+            "brier": 0.06514560947120775,
+            "accuracy": 0.8804347826086957
+          }
+        },
+        {
+          "venue": "Bharat Ratna Shri Atal Bihari Vajpayee Ekana Cricket Stadium, Lucknow",
+          "n_matches": 5,
+          "n_states": 557,
+          "match_weighted": {
+            "log_loss": 0.4425093520783442,
+            "brier": 0.1425619590673091,
+            "accuracy": 0.8123581942701319
+          },
+          "state_weighted": {
+            "log_loss": 0.44408808709790915,
+            "brier": 0.14309793936683846,
+            "accuracy": 0.8114901256732495
+          }
+        },
+        {
+          "venue": "Maharaja Yadavindra Singh International Cricket Stadium, New Chandigarh",
+          "n_matches": 6,
+          "n_states": 732,
+          "match_weighted": {
+            "log_loss": 0.35059042392285855,
+            "brier": 0.10857231133242505,
+            "accuracy": 0.8617185633183095
+          },
+          "state_weighted": {
+            "log_loss": 0.34497240080050473,
+            "brier": 0.10647825943209742,
+            "accuracy": 0.8647540983606558
+          }
+        }
+      ],
+      "groups": {
+        "unseen venues": {
+          "n_matches": 13,
+          "n_states": 1473,
+          "match_weighted": {
+            "log_loss": 0.3619164103162168,
+            "brier": 0.11337237639987083,
+            "accuracy": 0.8486232577892706
+          },
+          "state_weighted": {
+            "log_loss": 0.36750756345920493,
+            "brier": 0.11516254601108417,
+            "accuracy": 0.846571622539036
+          }
+        },
+        "seen venues": {
+          "n_matches": 57,
+          "n_states": 6608,
+          "match_weighted": {
+            "log_loss": 0.4047806627648879,
+            "brier": 0.12909004993371942,
+            "accuracy": 0.8060241500464499
+          },
+          "state_weighted": {
+            "log_loss": 0.41841468255201725,
+            "brier": 0.1344073520535492,
+            "accuracy": 0.7961561743341404
+          }
+        }
+      }
+    },
+    "base_rate": {
+      "unseen_venues": [
+        {
+          "venue": "Barsapara Cricket Stadium, Guwahati",
+          "n_matches": 2,
+          "n_states": 184,
+          "match_weighted": {
+            "log_loss": 0.5984392290183256,
+            "brier": 0.20279812288934687,
+            "accuracy": 1.0
+          },
+          "state_weighted": {
+            "log_loss": 0.5984392290183254,
+            "brier": 0.20279812288934745,
+            "accuracy": 1.0
+          }
+        },
+        {
+          "venue": "Bharat Ratna Shri Atal Bihari Vajpayee Ekana Cricket Stadium, Lucknow",
+          "n_matches": 5,
+          "n_states": 557,
+          "match_weighted": {
+            "log_loss": 0.6383058095424241,
+            "brier": 0.22266567255822106,
+            "accuracy": 0.8
+          },
+          "state_weighted": {
+            "log_loss": 0.6388783995679029,
+            "brier": 0.22295102336136507,
+            "accuracy": 0.7971274685816876
+          }
+        },
+        {
+          "venue": "Maharaja Yadavindra Singh International Cricket Stadium, New Chandigarh",
+          "n_matches": 6,
+          "n_states": 732,
+          "match_weighted": {
+            "log_loss": 0.6648835298918233,
+            "brier": 0.23591070567080372,
+            "accuracy": 0.6666666666666666
+          },
+          "state_weighted": {
+            "log_loss": 0.6678789696852935,
+            "brier": 0.23740348604209813,
+            "accuracy": 0.6516393442622951
+          }
+        }
+      ],
+      "groups": {
+        "unseen venues": {
+          "n_matches": 13,
+          "n_states": 1473,
+          "match_weighted": {
+            "log_loss": 0.6444391296230548,
+            "brier": 0.22572221866112469,
+            "accuracy": 0.7692307692307693
+          },
+          "state_weighted": {
+            "log_loss": 0.6482386235630311,
+            "brier": 0.22761570020824007,
+            "accuracy": 0.7501697216564833
+          }
+        },
+        "seen venues": {
+          "n_matches": 57,
+          "n_states": 6608,
+          "match_weighted": {
+            "log_loss": 0.6753747352929019,
+            "brier": 0.24113900821524423,
+            "accuracy": 0.6140350877192983
+          },
+          "state_weighted": {
+            "log_loss": 0.677351891435921,
+            "brier": 0.24212432592642139,
+            "accuracy": 0.6041162227602905
+          }
+        }
+      }
+    }
+  },
+  "first_state_accuracy": 0.5571428571428572,
+  "comparison": {
+    "test_2024_2025": {
+      "record": "ml/outputs/m4/test_results.json",
+      "record_sha256": "sha256:67399375f332858c3c7a990daae0a88b6d118ec446239249f62a44eeb286f106",
+      "seasons": [
+        2024,
+        2025
+      ],
+      "metrics": {
+        "logistic_regression": {
+          "match_weighted": {
+            "log_loss": 0.41926614387418837,
+            "brier": 0.13417265280300844,
+            "accuracy": 0.8083078716253773
+          },
+          "state_weighted": {
+            "log_loss": 0.42937778248473757,
+            "brier": 0.1379445358396924,
+            "accuracy": 0.8024590678125588
+          },
+          "n_matches": 138,
+          "n_states": 15941,
+          "ece": {
+            "state_weighted": 0.0372466166618053,
+            "match_weighted": 0.04274917786206373
+          },
+          "calibration": [
+            {
+              "bin": "0.0-0.1",
+              "count": 2432,
+              "mean_predicted": 0.04526824781924922,
+              "observed": 0.05879934210526316
+            },
+            {
+              "bin": "0.1-0.2",
+              "count": 2044,
+              "mean_predicted": 0.14802756619456836,
+              "observed": 0.1159491193737769
+            },
+            {
+              "bin": "0.2-0.3",
+              "count": 1673,
+              "mean_predicted": 0.24874842058903476,
+              "observed": 0.22056186491332935
+            },
+            {
+              "bin": "0.3-0.4",
+              "count": 1238,
+              "mean_predicted": 0.34965459754850503,
+              "observed": 0.3804523424878837
+            },
+            {
+              "bin": "0.4-0.5",
+              "count": 1327,
+              "mean_predicted": 0.44925080202236495,
+              "observed": 0.45516201959306707
+            },
+            {
+              "bin": "0.5-0.6",
+              "count": 1320,
+              "mean_predicted": 0.5519605045742264,
+              "observed": 0.5643939393939394
+            },
+            {
+              "bin": "0.6-0.7",
+              "count": 1295,
+              "mean_predicted": 0.651243886348531,
+              "observed": 0.7204633204633205
+            },
+            {
+              "bin": "0.7-0.8",
+              "count": 1367,
+              "mean_predicted": 0.7527895009632546,
+              "observed": 0.8500365764447696
+            },
+            {
+              "bin": "0.8-0.9",
+              "count": 1797,
+              "mean_predicted": 0.8524278821481518,
+              "observed": 0.9220923761825265
+            },
+            {
+              "bin": "0.9-1.0",
+              "count": 1448,
+              "mean_predicted": 0.9440819758976856,
+              "observed": 0.9703038674033149
+            }
+          ]
+        },
+        "base_rate": {
+          "match_weighted": {
+            "log_loss": 0.6952167976818984,
+            "brier": 0.2510273195492947,
+            "accuracy": 0.5144927536231884
+          },
+          "state_weighted": {
+            "log_loss": 0.7011630101503769,
+            "brier": 0.25399062038940856,
+            "accuracy": 0.4846621918323819
+          },
+          "n_matches": 138,
+          "n_states": 15941,
+          "ece": {
+            "state_weighted": 0.06500668233983076,
+            "match_weighted": 0.03517612054896979
+          },
+          "calibration": [
+            {
+              "bin": "0.0-0.1",
+              "count": 0,
+              "mean_predicted": null,
+              "observed": null
+            },
+            {
+              "bin": "0.1-0.2",
+              "count": 0,
+              "mean_predicted": null,
+              "observed": null
+            },
+            {
+              "bin": "0.2-0.3",
+              "count": 0,
+              "mean_predicted": null,
+              "observed": null
+            },
+            {
+              "bin": "0.3-0.4",
+              "count": 0,
+              "mean_predicted": null,
+              "observed": null
+            },
+            {
+              "bin": "0.4-0.5",
+              "count": 0,
+              "mean_predicted": null,
+              "observed": null
+            },
+            {
+              "bin": "0.5-0.6",
+              "count": 15941,
+              "mean_predicted": 0.5496688741722127,
+              "observed": 0.4846621918323819
+            },
+            {
+              "bin": "0.6-0.7",
+              "count": 0,
+              "mean_predicted": null,
+              "observed": null
+            },
+            {
+              "bin": "0.7-0.8",
+              "count": 0,
+              "mean_predicted": null,
+              "observed": null
+            },
+            {
+              "bin": "0.8-0.9",
+              "count": 0,
+              "mean_predicted": null,
+              "observed": null
+            },
+            {
+              "bin": "0.9-1.0",
+              "count": 0,
+              "mean_predicted": null,
+              "observed": null
+            }
+          ]
+        }
+      },
+      "vs_base_rate": {
+        "log_loss": {
+          "difference": -0.27595065380770994,
+          "ci95": [
+            -0.34129439343477186,
+            -0.20783850640069587
+          ],
+          "share_below_zero": 1.0,
+          "matches": 138
+        },
+        "brier": {
+          "difference": -0.11685466674628628,
+          "ci95": [
+            -0.1434173310479455,
+            -0.08948345373835036
+          ],
+          "share_below_zero": 1.0,
+          "matches": 138
+        }
+      },
+      "first_state_accuracy": 0.6666666666666666,
+      "first_state_matches": 138,
+      "intervals": {
+        "log_loss": {
+          "mean": 0.4192661438741883,
+          "ci95": [
+            0.3591948284170912,
+            0.4859994349795975
+          ]
+        },
+        "brier": {
+          "mean": 0.13417265280300844,
+          "ci95": [
+            0.11058801975935957,
+            0.15979896968077686
+          ]
+        },
+        "accuracy": {
+          "mean": 0.8083078716253773,
+          "ci95": [
+            0.7622532187835382,
+            0.8517259953409032
+          ]
+        }
+      },
+      "difference_holdout_minus_test": {
+        "log_loss": {
+          "difference": -0.022445985135482127,
+          "ci95": [
+            -0.12158117000121538,
+            0.07102168781157712
+          ]
+        },
+        "brier": {
+          "difference": -0.00800159938271805,
+          "ci95": [
+            -0.04635368613403801,
+            0.02834705981220335
+          ]
+        },
+        "accuracy": {
+          "difference": 0.00562754128759646,
+          "ci95": [
+            -0.06246786631389941,
+            0.07637293121269949
+          ]
+        }
+      }
+    }
+  },
+  "context": {
+    "train": {
+      "matches": 906,
+      "chase_won_share": 0.5496688741721855,
+      "mean_target": 164.33002207505518,
+      "median_target": 165.0,
+      "share_targets_200_plus": 0.10706401766004416
+    },
+    "validation": {
+      "matches": 71,
+      "chase_won_share": 0.4507042253521127,
+      "mean_target": 183.98591549295776,
+      "median_target": 183.0,
+      "share_targets_200_plus": 0.352112676056338
+    },
+    "test": {
+      "matches": 138,
+      "chase_won_share": 0.5144927536231884,
+      "mean_target": 192.18840579710144,
+      "median_target": 192.5,
+      "share_targets_200_plus": 0.4420289855072464
+    },
+    "holdout": {
+      "matches": 70,
+      "chase_won_share": 0.6428571428571429,
+      "mean_target": 197.35714285714286,
+      "median_target": 202.0,
+      "share_targets_200_plus": 0.5428571428571428
+    }
+  },
+  "per_match": [
+    {
+      "match_id": "1527674",
+      "date": "2026-03-28",
+      "chasing_team": "Royal Challengers Bengaluru",
+      "defending_team": "Sunrisers Hyderabad",
+      "venue": "M Chinnaswamy Stadium, Bengaluru",
+      "target": 202,
+      "chase_won": 1,
+      "states": 101,
+      "log_loss": 0.4149030112730345,
+      "brier": 0.13545628543070518,
+      "accuracy": 0.7623762376237624,
+      "p_first_state": 0.24358801306074887,
+      "p_last_undecided_state": 0.9615688166977772
+    },
+    {
+      "match_id": "1527675",
+      "date": "2026-03-29",
+      "chasing_team": "Mumbai Indians",
+      "defending_team": "Kolkata Knight Riders",
+      "venue": "Wankhede Stadium, Mumbai",
+      "target": 221,
+      "chase_won": 1,
+      "states": 119,
+      "log_loss": 0.45442185801119683,
+      "brier": 0.15056650805532132,
+      "accuracy": 0.7815126050420168,
+      "p_first_state": 0.13446323130727206,
+      "p_last_undecided_state": 0.9441207671771973
+    },
+    {
+      "match_id": "1527676",
+      "date": "2026-03-30",
+      "chasing_team": "Rajasthan Royals",
+      "defending_team": "Chennai Super Kings",
+      "venue": "Barsapara Cricket Stadium, Guwahati",
+      "target": 128,
+      "chase_won": 1,
+      "states": 74,
+      "log_loss": 0.03635734011417789,
+      "brier": 0.0019139761859037594,
+      "accuracy": 1.0,
+      "p_first_state": 0.8428789195784381,
+      "p_last_undecided_state": 0.9903769337107526
+    },
+    {
+      "match_id": "1527677",
+      "date": "2026-03-31",
+      "chasing_team": "Punjab Kings",
+      "defending_team": "Gujarat Titans",
+      "venue": "Maharaja Yadavindra Singh International Cricket Stadium, New Chandigarh",
+      "target": 163,
+      "chase_won": 1,
+      "states": 119,
+      "log_loss": 0.43965736864717625,
+      "brier": 0.13553003871877647,
+      "accuracy": 0.7899159663865546,
+      "p_first_state": 0.5121520501297159,
+      "p_last_undecided_state": 0.6845172119533712
+    },
+    {
+      "match_id": "1527678",
+      "date": "2026-04-01",
+      "chasing_team": "Delhi Capitals",
+      "defending_team": "Lucknow Super Giants",
+      "venue": "Bharat Ratna Shri Atal Bihari Vajpayee Ekana Cricket Stadium, Lucknow",
+      "target": 142,
+      "chase_won": 1,
+      "states": 115,
+      "log_loss": 0.5752651177264456,
+      "brier": 0.19680315266399886,
+      "accuracy": 0.7130434782608696,
+      "p_first_state": 0.6641409425566508,
+      "p_last_undecided_state": 0.9159470034363265
+    },
+    {
+      "match_id": "1527679",
+      "date": "2026-04-02",
+      "chasing_team": "Kolkata Knight Riders",
+      "defending_team": "Sunrisers Hyderabad",
+      "venue": "Eden Gardens, Kolkata",
+      "target": 227,
+      "chase_won": 0,
+      "states": 102,
+      "log_loss": 0.28439790756001704,
+      "brier": 0.06607176536752997,
+      "accuracy": 1.0,
+      "p_first_state": 0.10078110463933229,
+      "p_last_undecided_state": 0.040632265875768
+    },
+    {
+      "match_id": "1527680",
+      "date": "2026-04-03",
+      "chasing_team": "Punjab Kings",
+      "defending_team": "Chennai Super Kings",
+      "venue": "MA Chidambaram Stadium",
+      "target": 210,
+      "chase_won": 1,
+      "states": 120,
+      "log_loss": 0.7945038600804114,
+      "brier": 0.29604356843434027,
+      "accuracy": 0.35833333333333334,
+      "p_first_state": 0.1030981475268417,
+      "p_last_undecided_state": 0.7976870463390173
+    },
+    {
+      "match_id": "1527681",
+      "date": "2026-04-04",
+      "chasing_team": "Delhi Capitals",
+      "defending_team": "Mumbai Indians",
+      "venue": "Arun Jaitley Stadium",
+      "target": 163,
+      "chase_won": 1,
+      "states": 113,
+      "log_loss": 0.6280922665513865,
+      "brier": 0.2259769185806266,
+      "accuracy": 0.5132743362831859,
+      "p_first_state": 0.4425305653492878,
+      "p_last_undecided_state": 0.8950570915933359
+    },
+    {
+      "match_id": "1527682",
+      "date": "2026-04-04",
+      "chasing_team": "Gujarat Titans",
+      "defending_team": "Rajasthan Royals",
+      "venue": "Narendra Modi Stadium, Ahmedabad",
+      "target": 211,
+      "chase_won": 0,
+      "states": 124,
+      "log_loss": 0.6461079984945114,
+      "brier": 0.2281805037985183,
+      "accuracy": 0.6048387096774194,
+      "p_first_state": 0.17562948219294108,
+      "p_last_undecided_state": 0.022237886739693107
+    },
+    {
+      "match_id": "1527683",
+      "date": "2026-04-05",
+      "chasing_team": "Lucknow Super Giants",
+      "defending_team": "Sunrisers Hyderabad",
+      "venue": "Rajiv Gandhi International Stadium, Uppal",
+      "target": 157,
+      "chase_won": 1,
+      "states": 119,
+      "log_loss": 0.35203715324384854,
+      "brier": 0.09137070388390289,
+      "accuracy": 1.0,
+      "p_first_state": 0.5203681854580114,
+      "p_last_undecided_state": 0.8062343081015383
+    },
+    {
+      "match_id": "1527684",
+      "date": "2026-04-05",
+      "chasing_team": "Chennai Super Kings",
+      "defending_team": "Royal Challengers Bengaluru",
+      "venue": "M Chinnaswamy Stadium, Bengaluru",
+      "target": 251,
+      "chase_won": 0,
+      "states": 123,
+      "log_loss": 0.09000267484345817,
+      "brier": 0.008964943245684616,
+      "accuracy": 1.0,
+      "p_first_state": 0.077295509368438,
+      "p_last_undecided_state": 6.89260918714085e-05
+    },
+    {
+      "match_id": "1527687",
+      "date": "2026-04-08",
+      "chasing_team": "Delhi Capitals",
+      "defending_team": "Gujarat Titans",
+      "venue": "Arun Jaitley Stadium",
+      "target": 211,
+      "chase_won": 0,
+      "states": 128,
+      "log_loss": 0.4736249620576412,
+      "brier": 0.14639315257501304,
+      "accuracy": 0.875,
+      "p_first_state": 0.13551744911341396,
+      "p_last_undecided_state": 0.41591182851225483
+    },
+    {
+      "match_id": "1527688",
+      "date": "2026-04-09",
+      "chasing_team": "Lucknow Super Giants",
+      "defending_team": "Kolkata Knight Riders",
+      "venue": "Eden Gardens, Kolkata",
+      "target": 182,
+      "chase_won": 1,
+      "states": 127,
+      "log_loss": 0.882085856146973,
+      "brier": 0.33244652673041075,
+      "accuracy": 0.3464566929133858,
+      "p_first_state": 0.37660850205906343,
+      "p_last_undecided_state": 0.6231987043167095
+    },
+    {
+      "match_id": "1527689",
+      "date": "2026-04-10",
+      "chasing_team": "Rajasthan Royals",
+      "defending_team": "Royal Challengers Bengaluru",
+      "venue": "Barsapara Cricket Stadium, Guwahati",
+      "target": 202,
+      "chase_won": 1,
+      "states": 110,
+      "log_loss": 0.3524666900677684,
+      "brier": 0.10768325368132133,
+      "accuracy": 0.8,
+      "p_first_state": 0.25102056358817,
+      "p_last_undecided_state": 0.9543993955440265
+    },
+    {
+      "match_id": "1527690",
+      "date": "2026-04-11",
+      "chasing_team": "Punjab Kings",
+      "defending_team": "Sunrisers Hyderabad",
+      "venue": "Maharaja Yadavindra Singh International Cricket Stadium, New Chandigarh",
+      "target": 220,
+      "chase_won": 1,
+      "states": 118,
+      "log_loss": 0.5450481766176855,
+      "brier": 0.18109865607769085,
+      "accuracy": 0.7711864406779662,
+      "p_first_state": 0.10243594113208955,
+      "p_last_undecided_state": 0.9273866092418618
+    },
+    {
+      "match_id": "1527691",
+      "date": "2026-04-11",
+      "chasing_team": "Delhi Capitals",
+      "defending_team": "Chennai Super Kings",
+      "venue": "MA Chidambaram Stadium",
+      "target": 213,
+      "chase_won": 0,
+      "states": 129,
+      "log_loss": 0.18037463417341254,
+      "brier": 0.0336859723675764,
+      "accuracy": 1.0,
+      "p_first_state": 0.090291970729895,
+      "p_last_undecided_state": 1.1112906833696267e-07
+    },
+    {
+      "match_id": "1527692",
+      "date": "2026-04-12",
+      "chasing_team": "Gujarat Titans",
+      "defending_team": "Lucknow Super Giants",
+      "venue": "Bharat Ratna Shri Atal Bihari Vajpayee Ekana Cricket Stadium, Lucknow",
+      "target": 165,
+      "chase_won": 1,
+      "states": 115,
+      "log_loss": 0.21352908559394515,
+      "brier": 0.045921531957251384,
+      "accuracy": 1.0,
+      "p_first_state": 0.537284659870662,
+      "p_last_undecided_state": 0.9608460460643937
+    },
+    {
+      "match_id": "1527693",
+      "date": "2026-04-12",
+      "chasing_team": "Mumbai Indians",
+      "defending_team": "Royal Challengers Bengaluru",
+      "venue": "Wankhede Stadium, Mumbai",
+      "target": 241,
+      "chase_won": 0,
+      "states": 130,
+      "log_loss": 0.2077203503259563,
+      "brier": 0.0408438821148632,
+      "accuracy": 1.0,
+      "p_first_state": 0.0700807706534034,
+      "p_last_undecided_state": 1.0062535836110166e-06
+    },
+    {
+      "match_id": "1529264",
+      "date": "2026-04-13",
+      "chasing_team": "Rajasthan Royals",
+      "defending_team": "Sunrisers Hyderabad",
+      "venue": "Rajiv Gandhi International Stadium, Uppal",
+      "target": 217,
+      "chase_won": 0,
+      "states": 123,
+      "log_loss": 0.041561308478698704,
+      "brier": 0.0025442903555748923,
+      "accuracy": 1.0,
+      "p_first_state": 0.13050296317212776,
+      "p_last_undecided_state": 0.0010707254649598252
+    },
+    {
+      "match_id": "1529265",
+      "date": "2026-04-14",
+      "chasing_team": "Kolkata Knight Riders",
+      "defending_team": "Chennai Super Kings",
+      "venue": "MA Chidambaram Stadium",
+      "target": 193,
+      "chase_won": 0,
+      "states": 125,
+      "log_loss": 0.15322381181315622,
+      "brier": 0.027481830188360153,
+      "accuracy": 1.0,
+      "p_first_state": 0.19253221914174756,
+      "p_last_undecided_state": 9.515585968063211e-10
+    },
+    {
+      "match_id": "1529266",
+      "date": "2026-04-15",
+      "chasing_team": "Royal Challengers Bengaluru",
+      "defending_team": "Lucknow Super Giants",
+      "venue": "M Chinnaswamy Stadium, Bengaluru",
+      "target": 147,
+      "chase_won": 1,
+      "states": 92,
+      "log_loss": 0.16211521612005636,
+      "brier": 0.025532041159623237,
+      "accuracy": 1.0,
+      "p_first_state": 0.7069268845576187,
+      "p_last_undecided_state": 0.933085263339418
+    },
+    {
+      "match_id": "1529267",
+      "date": "2026-04-16",
+      "chasing_team": "Punjab Kings",
+      "defending_team": "Mumbai Indians",
+      "venue": "Wankhede Stadium, Mumbai",
+      "target": 196,
+      "chase_won": 1,
+      "states": 109,
+      "log_loss": 0.5953894601576698,
+      "brier": 0.21668100499296108,
+      "accuracy": 0.5504587155963303,
+      "p_first_state": 0.21213005437058272,
+      "p_last_undecided_state": 0.9622031794750687
+    },
+    {
+      "match_id": "1529268",
+      "date": "2026-04-17",
+      "chasing_team": "Gujarat Titans",
+      "defending_team": "Kolkata Knight Riders",
+      "venue": "Narendra Modi Stadium, Ahmedabad",
+      "target": 181,
+      "chase_won": 1,
+      "states": 122,
+      "log_loss": 0.24904547538173943,
+      "brier": 0.0571997622000984,
+      "accuracy": 0.9590163934426229,
+      "p_first_state": 0.39573729206553193,
+      "p_last_undecided_state": 0.853355950234227
+    },
+    {
+      "match_id": "1529269",
+      "date": "2026-04-18",
+      "chasing_team": "Delhi Capitals",
+      "defending_team": "Royal Challengers Bengaluru",
+      "venue": "M Chinnaswamy Stadium, Bengaluru",
+      "target": 176,
+      "chase_won": 1,
+      "states": 122,
+      "log_loss": 0.6515130573632183,
+      "brier": 0.230377232957796,
+      "accuracy": 0.6147540983606558,
+      "p_first_state": 0.46339599992124425,
+      "p_last_undecided_state": 0.9211576223379984
+    },
+    {
+      "match_id": "1529270",
+      "date": "2026-04-18",
+      "chasing_team": "Chennai Super Kings",
+      "defending_team": "Sunrisers Hyderabad",
+      "venue": "Rajiv Gandhi International Stadium, Uppal",
+      "target": 195,
+      "chase_won": 0,
+      "states": 133,
+      "log_loss": 0.7044639275719129,
+      "brier": 0.25710233691523693,
+      "accuracy": 0.48872180451127817,
+      "p_first_state": 0.3019055922037095,
+      "p_last_undecided_state": 0.0009474282370881936
+    },
+    {
+      "match_id": "1529271",
+      "date": "2026-04-19",
+      "chasing_team": "Kolkata Knight Riders",
+      "defending_team": "Rajasthan Royals",
+      "venue": "Eden Gardens, Kolkata",
+      "target": 156,
+      "chase_won": 1,
+      "states": 126,
+      "log_loss": 0.7585989052034087,
+      "brier": 0.2797986464717456,
+      "accuracy": 0.5158730158730159,
+      "p_first_state": 0.651313311797344,
+      "p_last_undecided_state": 0.8247151063454985
+    },
+    {
+      "match_id": "1529272",
+      "date": "2026-04-19",
+      "chasing_team": "Lucknow Super Giants",
+      "defending_team": "Punjab Kings",
+      "venue": "Maharaja Yadavindra Singh International Cricket Stadium, New Chandigarh",
+      "target": 255,
+      "chase_won": 0,
+      "states": 127,
+      "log_loss": 0.11568720689678667,
+      "brier": 0.015826413335764223,
+      "accuracy": 1.0,
+      "p_first_state": 0.03422727275044072,
+      "p_last_undecided_state": 1.4884660006121423e-15
+    },
+    {
+      "match_id": "1529273",
+      "date": "2026-04-20",
+      "chasing_team": "Gujarat Titans",
+      "defending_team": "Mumbai Indians",
+      "venue": "Narendra Modi Stadium, Ahmedabad",
+      "target": 200,
+      "chase_won": 0,
+      "states": 102,
+      "log_loss": 0.10035860985792117,
+      "brier": 0.012933859010999785,
+      "accuracy": 1.0,
+      "p_first_state": 0.19937896404958222,
+      "p_last_undecided_state": 0.004623179718141568
+    },
+    {
+      "match_id": "1529274",
+      "date": "2026-04-21",
+      "chasing_team": "Delhi Capitals",
+      "defending_team": "Sunrisers Hyderabad",
+      "venue": "Rajiv Gandhi International Stadium, Uppal",
+      "target": 243,
+      "chase_won": 0,
+      "states": 127,
+      "log_loss": 0.11069129161471664,
+      "brier": 0.013934221754639292,
+      "accuracy": 1.0,
+      "p_first_state": 0.04042016667877429,
+      "p_last_undecided_state": 4.378359000509485e-14
+    },
+    {
+      "match_id": "1529275",
+      "date": "2026-04-22",
+      "chasing_team": "Lucknow Super Giants",
+      "defending_team": "Rajasthan Royals",
+      "venue": "Bharat Ratna Shri Atal Bihari Vajpayee Ekana Cricket Stadium, Lucknow",
+      "target": 160,
+      "chase_won": 0,
+      "states": 113,
+      "log_loss": 0.3911075058938727,
+      "brier": 0.11095410274715077,
+      "accuracy": 0.911504424778761,
+      "p_first_state": 0.5453874487742523,
+      "p_last_undecided_state": 0.04023806666623445
+    },
+    {
+      "match_id": "1529276",
+      "date": "2026-04-23",
+      "chasing_team": "Mumbai Indians",
+      "defending_team": "Chennai Super Kings",
+      "venue": "Wankhede Stadium, Mumbai",
+      "target": 208,
+      "chase_won": 0,
+      "states": 119,
+      "log_loss": 0.08477115811073536,
+      "brier": 0.011237653450208314,
+      "accuracy": 1.0,
+      "p_first_state": 0.20319565288973024,
+      "p_last_undecided_state": 4.5040853921377735e-06
+    },
+    {
+      "match_id": "1529277",
+      "date": "2026-04-24",
+      "chasing_team": "Royal Challengers Bengaluru",
+      "defending_team": "Gujarat Titans",
+      "venue": "M Chinnaswamy Stadium, Bengaluru",
+      "target": 206,
+      "chase_won": 1,
+      "states": 116,
+      "log_loss": 0.5070343846885833,
+      "brier": 0.17288201587194887,
+      "accuracy": 0.6637931034482759,
+      "p_first_state": 0.22687298117871207,
+      "p_last_undecided_state": 0.9190012146424219
+    },
+    {
+      "match_id": "1529278",
+      "date": "2026-04-25",
+      "chasing_team": "Punjab Kings",
+      "defending_team": "Delhi Capitals",
+      "venue": "Arun Jaitley Stadium",
+      "target": 265,
+      "chase_won": 1,
+      "states": 126,
+      "log_loss": 0.9773942458100158,
+      "brier": 0.34237551800580873,
+      "accuracy": 0.36507936507936506,
+      "p_first_state": 0.023197096981182715,
+      "p_last_undecided_state": 0.9395287623393808
+    },
+    {
+      "match_id": "1529279",
+      "date": "2026-04-25",
+      "chasing_team": "Sunrisers Hyderabad",
+      "defending_team": "Rajasthan Royals",
+      "venue": "Sawai Mansingh Stadium, Jaipur",
+      "target": 229,
+      "chase_won": 1,
+      "states": 120,
+      "log_loss": 0.6943605964768089,
+      "brier": 0.23540131759273666,
+      "accuracy": 0.6833333333333333,
+      "p_first_state": 0.09011636430267374,
+      "p_last_undecided_state": 0.8628574869129945
+    },
+    {
+      "match_id": "1529280",
+      "date": "2026-04-26",
+      "chasing_team": "Gujarat Titans",
+      "defending_team": "Chennai Super Kings",
+      "venue": "MA Chidambaram Stadium",
+      "target": 159,
+      "chase_won": 1,
+      "states": 102,
+      "log_loss": 0.21468327053451472,
+      "brier": 0.046666518269671386,
+      "accuracy": 1.0,
+      "p_first_state": 0.5189850360292717,
+      "p_last_undecided_state": 0.9720681031517
+    },
+    {
+      "match_id": "1529282",
+      "date": "2026-04-27",
+      "chasing_team": "Royal Challengers Bengaluru",
+      "defending_team": "Delhi Capitals",
+      "venue": "Arun Jaitley Stadium",
+      "target": 76,
+      "chase_won": 1,
+      "states": 39,
+      "log_loss": 0.012815373122724785,
+      "brier": 0.00019620535877182645,
+      "accuracy": 1.0,
+      "p_first_state": 0.9715856954566805,
+      "p_last_undecided_state": 0.9958479671161621
+    },
+    {
+      "match_id": "1529283",
+      "date": "2026-04-28",
+      "chasing_team": "Rajasthan Royals",
+      "defending_team": "Punjab Kings",
+      "venue": "Maharaja Yadavindra Singh International Cricket Stadium, New Chandigarh",
+      "target": 223,
+      "chase_won": 1,
+      "states": 121,
+      "log_loss": 0.6209152507551624,
+      "brier": 0.21407664828347414,
+      "accuracy": 0.7520661157024794,
+      "p_first_state": 0.1381219286141455,
+      "p_last_undecided_state": 0.9476557952436083
+    },
+    {
+      "match_id": "1529284",
+      "date": "2026-04-29",
+      "chasing_team": "Sunrisers Hyderabad",
+      "defending_team": "Mumbai Indians",
+      "venue": "Wankhede Stadium, Mumbai",
+      "target": 244,
+      "chase_won": 1,
+      "states": 120,
+      "log_loss": 1.0157877494298775,
+      "brier": 0.3503447483904816,
+      "accuracy": 0.48333333333333334,
+      "p_first_state": 0.03482023043397025,
+      "p_last_undecided_state": 0.9157221533801005
+    },
+    {
+      "match_id": "1529285",
+      "date": "2026-04-30",
+      "chasing_team": "Gujarat Titans",
+      "defending_team": "Royal Challengers Bengaluru",
+      "venue": "Narendra Modi Stadium, Ahmedabad",
+      "target": 156,
+      "chase_won": 1,
+      "states": 99,
+      "log_loss": 0.14603352004445522,
+      "brier": 0.020069847698456503,
+      "accuracy": 1.0,
+      "p_first_state": 0.6362054661542389,
+      "p_last_undecided_state": 0.8891226146869453
+    },
+    {
+      "match_id": "1529286",
+      "date": "2026-05-01",
+      "chasing_team": "Delhi Capitals",
+      "defending_team": "Rajasthan Royals",
+      "venue": "Sawai Mansingh Stadium, Jaipur",
+      "target": 226,
+      "chase_won": 1,
+      "states": 123,
+      "log_loss": 0.5891397958749202,
+      "brier": 0.2007497627001404,
+      "accuracy": 0.6991869918699187,
+      "p_first_state": 0.11497325106275642,
+      "p_last_undecided_state": 0.9647374003944791
+    },
+    {
+      "match_id": "1529287",
+      "date": "2026-05-02",
+      "chasing_team": "Chennai Super Kings",
+      "defending_team": "Mumbai Indians",
+      "venue": "MA Chidambaram Stadium",
+      "target": 160,
+      "chase_won": 1,
+      "states": 113,
+      "log_loss": 0.2757281077720779,
+      "brier": 0.06925051909805269,
+      "accuracy": 0.9823008849557522,
+      "p_first_state": 0.4896707222487548,
+      "p_last_undecided_state": 0.9582259210642897
+    },
+    {
+      "match_id": "1529288",
+      "date": "2026-05-03",
+      "chasing_team": "Kolkata Knight Riders",
+      "defending_team": "Sunrisers Hyderabad",
+      "venue": "Rajiv Gandhi International Stadium, Uppal",
+      "target": 166,
+      "chase_won": 1,
+      "states": 117,
+      "log_loss": 0.18824705614827741,
+      "brier": 0.0409820843340623,
+      "accuracy": 0.9914529914529915,
+      "p_first_state": 0.46746390520440434,
+      "p_last_undecided_state": 0.9532126500377635
+    },
+    {
+      "match_id": "1529289",
+      "date": "2026-05-03",
+      "chasing_team": "Gujarat Titans",
+      "defending_team": "Punjab Kings",
+      "venue": "Narendra Modi Stadium, Ahmedabad",
+      "target": 164,
+      "chase_won": 1,
+      "states": 122,
+      "log_loss": 0.29216954820358076,
+      "brier": 0.06670537920262808,
+      "accuracy": 1.0,
+      "p_first_state": 0.5778260463873903,
+      "p_last_undecided_state": 0.6791434263871069
+    },
+    {
+      "match_id": "1529290",
+      "date": "2026-05-04",
+      "chasing_team": "Mumbai Indians",
+      "defending_team": "Lucknow Super Giants",
+      "venue": "Wankhede Stadium, Mumbai",
+      "target": 229,
+      "chase_won": 1,
+      "states": 116,
+      "log_loss": 0.6246831691252991,
+      "brier": 0.2191531580459852,
+      "accuracy": 0.6637931034482759,
+      "p_first_state": 0.08749951467342162,
+      "p_last_undecided_state": 0.904413480423189
+    },
+    {
+      "match_id": "1529291",
+      "date": "2026-05-05",
+      "chasing_team": "Chennai Super Kings",
+      "defending_team": "Delhi Capitals",
+      "venue": "Arun Jaitley Stadium",
+      "target": 156,
+      "chase_won": 1,
+      "states": 108,
+      "log_loss": 0.1988822369486367,
+      "brier": 0.03878178611224393,
+      "accuracy": 1.0,
+      "p_first_state": 0.7042406494434552,
+      "p_last_undecided_state": 0.9857326684318541
+    },
+    {
+      "match_id": "1529292",
+      "date": "2026-05-06",
+      "chasing_team": "Punjab Kings",
+      "defending_team": "Sunrisers Hyderabad",
+      "venue": "Rajiv Gandhi International Stadium, Uppal",
+      "target": 236,
+      "chase_won": 0,
+      "states": 129,
+      "log_loss": 0.036672822163418876,
+      "brier": 0.0016835808562939444,
+      "accuracy": 1.0,
+      "p_first_state": 0.053720193449400384,
+      "p_last_undecided_state": 6.567674245310866e-10
+    },
+    {
+      "match_id": "1529294",
+      "date": "2026-05-08",
+      "chasing_team": "Kolkata Knight Riders",
+      "defending_team": "Delhi Capitals",
+      "venue": "Arun Jaitley Stadium",
+      "target": 143,
+      "chase_won": 1,
+      "states": 86,
+      "log_loss": 0.18628081538105892,
+      "brier": 0.03481255120277813,
+      "accuracy": 1.0,
+      "p_first_state": 0.7249314287067864,
+      "p_last_undecided_state": 0.985011259180742
+    },
+    {
+      "match_id": "1529295",
+      "date": "2026-05-09",
+      "chasing_team": "Rajasthan Royals",
+      "defending_team": "Gujarat Titans",
+      "venue": "Sawai Mansingh Stadium, Jaipur",
+      "target": 230,
+      "chase_won": 0,
+      "states": 101,
+      "log_loss": 0.19399546071871876,
+      "brier": 0.03783872980096508,
+      "accuracy": 1.0,
+      "p_first_state": 0.12227856680056617,
+      "p_last_undecided_state": 0.020507420308093532
+    },
+    {
+      "match_id": "1529296",
+      "date": "2026-05-10",
+      "chasing_team": "Chennai Super Kings",
+      "defending_team": "Lucknow Super Giants",
+      "venue": "MA Chidambaram Stadium",
+      "target": 204,
+      "chase_won": 1,
+      "states": 124,
+      "log_loss": 0.4820233777022429,
+      "brier": 0.15631513651212,
+      "accuracy": 0.7741935483870968,
+      "p_first_state": 0.16226154893230774,
+      "p_last_undecided_state": 0.8410739740044145
+    },
+    {
+      "match_id": "1529297",
+      "date": "2026-05-10",
+      "chasing_team": "Royal Challengers Bengaluru",
+      "defending_team": "Mumbai Indians",
+      "venue": "Shaheed Veer Narayan Singh International Stadium, Raipur",
+      "target": 167,
+      "chase_won": 1,
+      "states": 131,
+      "log_loss": 0.8397548189359424,
+      "brier": 0.31876586500094545,
+      "accuracy": 0.29770992366412213,
+      "p_first_state": 0.451095450801137,
+      "p_last_undecided_state": 0.2809885413347229
+    },
+    {
+      "match_id": "1529298",
+      "date": "2026-05-11",
+      "chasing_team": "Delhi Capitals",
+      "defending_team": "Punjab Kings",
+      "venue": "Himachal Pradesh Cricket Association Stadium, Dharamsala",
+      "target": 211,
+      "chase_won": 1,
+      "states": 123,
+      "log_loss": 1.5606080200954315,
+      "brier": 0.591613366447654,
+      "accuracy": 0.08943089430894309,
+      "p_first_state": 0.16412540577483836,
+      "p_last_undecided_state": 0.7664859326593207
+    },
+    {
+      "match_id": "1529299",
+      "date": "2026-05-12",
+      "chasing_team": "Sunrisers Hyderabad",
+      "defending_team": "Gujarat Titans",
+      "venue": "Narendra Modi Stadium, Ahmedabad",
+      "target": 169,
+      "chase_won": 0,
+      "states": 90,
+      "log_loss": 0.16664564840878388,
+      "brier": 0.031734865399595975,
+      "accuracy": 1.0,
+      "p_first_state": 0.3740182773615481,
+      "p_last_undecided_state": 0.013924330082574415
+    },
+    {
+      "match_id": "1529300",
+      "date": "2026-05-13",
+      "chasing_team": "Royal Challengers Bengaluru",
+      "defending_team": "Kolkata Knight Riders",
+      "venue": "Shaheed Veer Narayan Singh International Stadium, Raipur",
+      "target": 193,
+      "chase_won": 1,
+      "states": 124,
+      "log_loss": 0.39801678601388585,
+      "brier": 0.1197888092448466,
+      "accuracy": 0.8870967741935484,
+      "p_first_state": 0.2819307143679343,
+      "p_last_undecided_state": 0.9138234521365104
+    },
+    {
+      "match_id": "1529301",
+      "date": "2026-05-14",
+      "chasing_team": "Mumbai Indians",
+      "defending_team": "Punjab Kings",
+      "venue": "Himachal Pradesh Cricket Association Stadium, Dharamsala",
+      "target": 201,
+      "chase_won": 1,
+      "states": 122,
+      "log_loss": 0.7093022809976081,
+      "brier": 0.25743196736145213,
+      "accuracy": 0.5163934426229508,
+      "p_first_state": 0.25637544687379143,
+      "p_last_undecided_state": 0.8997695008902409
+    },
+    {
+      "match_id": "1529302",
+      "date": "2026-05-15",
+      "chasing_team": "Lucknow Super Giants",
+      "defending_team": "Chennai Super Kings",
+      "venue": "Bharat Ratna Shri Atal Bihari Vajpayee Ekana Cricket Stadium, Lucknow",
+      "target": 188,
+      "chase_won": 1,
+      "states": 103,
+      "log_loss": 0.2716272143768435,
+      "brier": 0.07614274987584539,
+      "accuracy": 0.941747572815534,
+      "p_first_state": 0.2910329427451799,
+      "p_last_undecided_state": 0.9549705037762624
+    },
+    {
+      "match_id": "1529303",
+      "date": "2026-05-16",
+      "chasing_team": "Gujarat Titans",
+      "defending_team": "Kolkata Knight Riders",
+      "venue": "Eden Gardens, Kolkata",
+      "target": 248,
+      "chase_won": 0,
+      "states": 127,
+      "log_loss": 0.43976731886748166,
+      "brier": 0.14034339881185853,
+      "accuracy": 0.7716535433070866,
+      "p_first_state": 0.0656654012058984,
+      "p_last_undecided_state": 1.3184747668583793e-07
+    },
+    {
+      "match_id": "1529304",
+      "date": "2026-05-17",
+      "chasing_team": "Punjab Kings",
+      "defending_team": "Royal Challengers Bengaluru",
+      "venue": "Himachal Pradesh Cricket Association Stadium, Dharamsala",
+      "target": 223,
+      "chase_won": 0,
+      "states": 128,
+      "log_loss": 0.10612099569818514,
+      "brier": 0.012228342792357664,
+      "accuracy": 1.0,
+      "p_first_state": 0.10835046437977419,
+      "p_last_undecided_state": 5.543158323308289e-07
+    },
+    {
+      "match_id": "1529305",
+      "date": "2026-05-17",
+      "chasing_team": "Delhi Capitals",
+      "defending_team": "Rajasthan Royals",
+      "venue": "Arun Jaitley Stadium",
+      "target": 194,
+      "chase_won": 1,
+      "states": 123,
+      "log_loss": 0.3919242504559039,
+      "brier": 0.11141932801915333,
+      "accuracy": 0.926829268292683,
+      "p_first_state": 0.24140403151809547,
+      "p_last_undecided_state": 0.8328171802027259
+    },
+    {
+      "match_id": "1529306",
+      "date": "2026-05-18",
+      "chasing_team": "Sunrisers Hyderabad",
+      "defending_team": "Chennai Super Kings",
+      "venue": "MA Chidambaram Stadium",
+      "target": 181,
+      "chase_won": 1,
+      "states": 120,
+      "log_loss": 0.8953036297022366,
+      "brier": 0.34236113780131894,
+      "accuracy": 0.375,
+      "p_first_state": 0.2218688347268785,
+      "p_last_undecided_state": 0.7312315131750157
+    },
+    {
+      "match_id": "1529307",
+      "date": "2026-05-19",
+      "chasing_team": "Rajasthan Royals",
+      "defending_team": "Lucknow Super Giants",
+      "venue": "Sawai Mansingh Stadium, Jaipur",
+      "target": 221,
+      "chase_won": 1,
+      "states": 121,
+      "log_loss": 0.4455732032482986,
+      "brier": 0.153231942046207,
+      "accuracy": 0.6694214876033058,
+      "p_first_state": 0.1468455385026897,
+      "p_last_undecided_state": 0.9642680559527002
+    },
+    {
+      "match_id": "1529308",
+      "date": "2026-05-20",
+      "chasing_team": "Kolkata Knight Riders",
+      "defending_team": "Mumbai Indians",
+      "venue": "Eden Gardens, Kolkata",
+      "target": 148,
+      "chase_won": 1,
+      "states": 118,
+      "log_loss": 0.27432515727541096,
+      "brier": 0.06083728886141648,
+      "accuracy": 1.0,
+      "p_first_state": 0.6608702579952538,
+      "p_last_undecided_state": 0.7622590004294151
+    },
+    {
+      "match_id": "1529309",
+      "date": "2026-05-21",
+      "chasing_team": "Chennai Super Kings",
+      "defending_team": "Gujarat Titans",
+      "venue": "Narendra Modi Stadium, Ahmedabad",
+      "target": 230,
+      "chase_won": 0,
+      "states": 86,
+      "log_loss": 0.10389314652987204,
+      "brier": 0.011151725426333664,
+      "accuracy": 1.0,
+      "p_first_state": 0.10341947004916544,
+      "p_last_undecided_state": 0.03391032705188468
+    },
+    {
+      "match_id": "1529310",
+      "date": "2026-05-22",
+      "chasing_team": "Royal Challengers Bengaluru",
+      "defending_team": "Sunrisers Hyderabad",
+      "venue": "Rajiv Gandhi International Stadium, Uppal",
+      "target": 256,
+      "chase_won": 0,
+      "states": 125,
+      "log_loss": 0.09122352994428044,
+      "brier": 0.00929657042171145,
+      "accuracy": 1.0,
+      "p_first_state": 0.028806321006174404,
+      "p_last_undecided_state": 5.848351487464277e-16
+    },
+    {
+      "match_id": "1529311",
+      "date": "2026-05-23",
+      "chasing_team": "Punjab Kings",
+      "defending_team": "Lucknow Super Giants",
+      "venue": "Bharat Ratna Shri Atal Bihari Vajpayee Ekana Cricket Stadium, Lucknow",
+      "target": 197,
+      "chase_won": 1,
+      "states": 111,
+      "log_loss": 0.761017836800614,
+      "brier": 0.282988258092299,
+      "accuracy": 0.4954954954954955,
+      "p_first_state": 0.20266969673806004,
+      "p_last_undecided_state": 0.9479857448623334
+    },
+    {
+      "match_id": "1529312",
+      "date": "2026-05-24",
+      "chasing_team": "Mumbai Indians",
+      "defending_team": "Rajasthan Royals",
+      "venue": "Wankhede Stadium, Mumbai",
+      "target": 206,
+      "chase_won": 0,
+      "states": 125,
+      "log_loss": 0.22487555016813796,
+      "brier": 0.049696055642592336,
+      "accuracy": 1.0,
+      "p_first_state": 0.21764162704631376,
+      "p_last_undecided_state": 2.498329978012644e-09
+    },
+    {
+      "match_id": "1529313",
+      "date": "2026-05-24",
+      "chasing_team": "Kolkata Knight Riders",
+      "defending_team": "Delhi Capitals",
+      "venue": "Eden Gardens, Kolkata",
+      "target": 204,
+      "chase_won": 0,
+      "states": 116,
+      "log_loss": 0.5341311909446657,
+      "brier": 0.18124840170558293,
+      "accuracy": 0.7327586206896551,
+      "p_first_state": 0.24382782385978263,
+      "p_last_undecided_state": 0.02492421017471827
+    },
+    {
+      "match_id": "1535462",
+      "date": "2026-05-26",
+      "chasing_team": "Gujarat Titans",
+      "defending_team": "Royal Challengers Bengaluru",
+      "venue": "Himachal Pradesh Cricket Association Stadium, Dharamsala",
+      "target": 255,
+      "chase_won": 0,
+      "states": 124,
+      "log_loss": 0.022744638585195168,
+      "brier": 0.0013893444558900575,
+      "accuracy": 1.0,
+      "p_first_state": 0.0467835710744135,
+      "p_last_undecided_state": 4.494501079536551e-08
+    },
+    {
+      "match_id": "1535463",
+      "date": "2026-05-27",
+      "chasing_team": "Sunrisers Hyderabad",
+      "defending_team": "Rajasthan Royals",
+      "venue": "Maharaja Yadavindra Singh International Cricket Stadium, New Chandigarh",
+      "target": 244,
+      "chase_won": 0,
+      "states": 128,
+      "log_loss": 0.06399496944239402,
+      "brier": 0.005309962863168635,
+      "accuracy": 1.0,
+      "p_first_state": 0.04115353345561108,
+      "p_last_undecided_state": 0.0005457282475660848
+    },
+    {
+      "match_id": "1535464",
+      "date": "2026-05-29",
+      "chasing_team": "Gujarat Titans",
+      "defending_team": "Rajasthan Royals",
+      "venue": "Maharaja Yadavindra Singh International Cricket Stadium, New Chandigarh",
+      "target": 215,
+      "chase_won": 1,
+      "states": 119,
+      "log_loss": 0.3182395711779464,
+      "brier": 0.09959214871567595,
+      "accuracy": 0.8571428571428571,
+      "p_first_state": 0.17475098342120474,
+      "p_last_undecided_state": 0.9675573463154088
+    },
+    {
+      "match_id": "1535465",
+      "date": "2026-05-31",
+      "chasing_team": "Royal Challengers Bengaluru",
+      "defending_team": "Gujarat Titans",
+      "venue": "Narendra Modi Stadium, Ahmedabad",
+      "target": 156,
+      "chase_won": 1,
+      "states": 109,
+      "log_loss": 0.2123513271469985,
+      "brier": 0.04056196768820868,
+      "accuracy": 1.0,
+      "p_first_state": 0.5688736348915805,
+      "p_last_undecided_state": 0.8874567637216689
+    }
+  ],
+  "libraries": {
+    "python": "3.12.16",
+    "numpy": "2.5.5",
+    "pandas": "3.1.2",
+    "scikit-learn": "1.9.1",
+    "xgboost": "3.4.1",
+    "joblib": "1.6.0",
+    "matplotlib": "3.11.2",
+    "ipl-core": "0.0.1.dev0"
+  }
+}

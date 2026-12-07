@@ -15,8 +15,10 @@ REFERENCE = "#8a8a8a"
 TEXT, GRID = "#1f1f1f", "#e7e7e7"
 
 
-def reliability_plot(path: Path, title: str, curves: list[tuple[str, list[dict]]], base_rate: float | None) -> None:
-    """Observed win rate against mean predicted probability per bin; marker area ~ state count."""
+def reliability_plot(path: Path, title: str, curves: list[tuple[str, list[dict]]], base_rate: float | None,
+                     direct_labels: bool = True) -> None:
+    """Observed win rate against mean predicted probability per bin; marker area ~ state count. Curves that end
+    close together get colliding end labels: pass direct_labels=False to rely on the legend alone."""
     fig, (ax, hist) = plt.subplots(2, 1, figsize=(6.4, 7.2), height_ratios=[3, 1], sharex=True,
                                    constrained_layout=True)
     ax.plot([0, 1], [0, 1], color=REFERENCE, linewidth=1, linestyle="--", label="perfect calibration")
@@ -31,9 +33,10 @@ def reliability_plot(path: Path, title: str, curves: list[tuple[str, list[dict]]
         sizes = [20 + 400 * b["count"] / total for b in pts]
         ax.plot(xs, ys, color=color, linewidth=2, zorder=2)
         ax.scatter(xs, ys, s=sizes, color=color, marker=marker, edgecolor="white", linewidth=1.5, zorder=3, label=name)
-        offset = (-10, -18) if i % 2 == 0 else (-12, 10)      # alternate sides so labels never collide
-        ax.annotate(name, (xs[-1], ys[-1]), textcoords="offset points", xytext=offset, ha="right", color=TEXT,
-                    fontsize=9)
+        if direct_labels:
+            offset = (-10, -18) if i % 2 == 0 else (-12, 10)  # alternate sides so labels never collide
+            ax.annotate(name, (xs[-1], ys[-1]), textcoords="offset points", xytext=offset, ha="right", color=TEXT,
+                        fontsize=9)
         lefts = [float(b["bin"].split("-")[0]) + i * width for b in bins]
         hist.bar(lefts, [b["count"] for b in bins], width=width * 0.9, align="edge", color=color, label=name)
     for a in (ax, hist):

@@ -1,0 +1,70 @@
+# M8.2.1 experiment: chronological adaptation on the 2026 season (research only).
+#
+# PRE-REGISTERED. Written and frozen on 2026-12-07, after the design review approved it and before any
+# candidate was trained. The schedule, the candidate training policy and the promotion thresholds below must
+# not be changed after results are seen. ml/adaptive_experiment.py records this file's SHA-256 with the
+# results and refuses to run again under the same experiment name. A different design needs a new
+# `experiment` name and `output_dir`.
+#
+# Question: does a model retrained on completed 2026 matches predict later 2026 matches better than the frozen
+# champion, or does it overfit the small season-specific sample? Research only: no candidate from this
+# experiment becomes the production champion (contract revision 9 proposal).
+
+experiment: m8-adaptive
+approved: 2026-12-07
+seed: 20261205                         # every candidate fit and every bootstrap (as in M4 and M8.2)
+data_dir: data/processed/states-v2     # the M3 build; holdout.csv holds the 2026 season
+output_dir: ml/outputs/m8-adaptive     # gitignored: candidate models, state-level predictions, event log
+champion: 20261205-lr-3c091d5c8cc8     # starting model of every strategy (models/champion.json); never modified
+
+# Chronology. Whole calendar dates only, so no double-header is split. Cricsheet has no start times, so a
+# match becomes available for training only from the calendar date after it was played.
+season: 2026
+availability: next_date
+blocks:                                # inclusive date ranges, in order; together they cover the season
+  - {name: W0, first: "2026-03-28", last: "2026-04-10", role: warm_up}
+  - {name: W1, first: "2026-04-11", last: "2026-04-20", role: gate}
+  - {name: W2, first: "2026-04-21", last: "2026-05-03", role: gate}
+  - {name: W3, first: "2026-05-04", last: "2026-05-16", role: gate}
+  - {name: W4, first: "2026-05-17", last: "2026-05-31", role: gate_report_only}   # nothing follows W4
+expected_matches: {W0: 14, W1: 14, W2: 15, W3: 13, W4: 14}   # usable matches per block (70 in total)
+
+# Candidate C_k (one per gate block k) is trained at the start of block k.
+candidates:
+  training_splits: [train]             # 2008-2022 only. Validation (2023) and test (2024-2025) are never used.
+  completed_2026: all_before_block     # every state of every usable 2026 match dated before block k
+  model:                               # exactly the champion's M4 configuration; nothing is re-tuned
+    algorithm: logistic_regression
+    scaler: standard
+    C: 0.001
+    weighting: state
+    quantiles: 1000                    # unused by the standard scaler; kept as in configs/m4.yaml
+    max_iter: 10000
+
+# Strategies, compared on the same W1-W4 matches. All three use the champion in W0.
+strategies:
+  A: frozen          # the champion for every match (control)
+  B: gated           # C_k shadows the live model during block k; it serves from block k+1 only if it passes
+  C: always_retrain  # C_k serves block k, with no gate (diagnostic)
+
+# Promotion gate (strategy B): candidate C_k against the live model on exactly the matches of block k.
+# Differences are candidate minus live model, from a paired match-level bootstrap.
+gate:
+  min_matches: 12                      # fewer matches in the block: no decision, the live model stays
+  bootstrap_resamples: 2000
+  log_loss:                            # match-weighted; must be clearly better
+    max_mean_difference: -0.005        # mean difference <= -0.005
+    ci95_upper_below: 0.0              # and the whole 95% interval below 0
+  brier:                               # match-weighted; must not be worse
+    ci95_upper_at_most: 0.002          # upper end of the 95% interval <= +0.002 (the M5 gate's margin)
+  ece_state_weighted:
+    max_increase: 0.02                 # candidate ECE <= live ECE + 0.02
+  accuracy: report_only                # never decides a promotion
+
+# Reporting. Metrics from ipl_core.metrics (as M8.2): non-terminal states, match- and state-weighted,
+# 10 equal-width calibration bins. Pooled metrics, ECE included, are computed from the pooled predictions.
+evaluation:
+  pooled_blocks: [W1, W2, W3, W4]
+  calibration_bins: 10
+  bootstrap_resamples: 2000
+  primary_comparison: C minus A, match-weighted log-loss, pooled over W1-W4
