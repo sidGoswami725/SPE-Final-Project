@@ -92,3 +92,7 @@ FinalProjectGuidelinesAndEvaluationCriteria.pdf
 # Logs
 *.log
 logs/
+
+# Jenkins pipeline output (test reports, image digests); keeps the CI workspace clean for
+# scripts/build-images.sh
+/.ci/

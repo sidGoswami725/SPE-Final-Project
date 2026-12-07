@@ -77,6 +77,7 @@ $AP ansible/playbooks/verify-deployment.yml -e app_image_tag=<sha12>       # rea
 
 Optional: `-e app_build_number=<n>` (shown in `kubectl rollout history`), `-e image_source=registry`
 (images from Docker Hub: preflight checks the public Docker Hub API, pods use `IfNotPresent`).
+Jenkins runs this playbook for every push to `main` with `image_source=registry` ([jenkins.md](jenkins.md)).
 
 `deploy.yml` runs, in order:
 
