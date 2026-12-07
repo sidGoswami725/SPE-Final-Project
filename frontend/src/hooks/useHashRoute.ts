@@ -4,13 +4,17 @@ import { useEffect, useState } from "react";
 // back button work:
 //   #/                         match list (optional ?season=&team= filters)
 //   #/match/<id>               match overview
-//   #/match/<id>/replay        simulated-live replay
+//   #/match/<id>/replay        Historical Replay of one match
+//   #/live                     Simulated Live: choose a 2026 match
+//   #/live/<id>                Simulated Live: one match, revealed ball by ball
 // Anything else is "not found", so a mistyped link says so instead of silently showing the list.
 
 export type Route =
   | { page: "list"; season?: number; team?: string }
   | { page: "match"; matchId: string }
   | { page: "replay"; matchId: string }
+  | { page: "live_list" }
+  | { page: "live"; matchId: string }
   | { page: "not_found" };
 
 export function parseHash(hash: string): Route {
@@ -20,6 +24,8 @@ export function parseHash(hash: string): Route {
     const matchId = match[1]!;
     return match[2] ? { page: "replay", matchId } : { page: "match", matchId };
   }
+  const live = /^\/live(?:\/(\d{1,12}))?\/?$/.exec(path);
+  if (live) return live[1] ? { page: "live", matchId: live[1] } : { page: "live_list" };
   if (path !== "" && path !== "/") return { page: "not_found" };
   const params = new URLSearchParams(query);
   const season = Number(params.get("season"));
@@ -34,6 +40,8 @@ export function parseHash(hash: string): Route {
 export function routeHash(route: Route): string {
   if (route.page === "match") return `#/match/${route.matchId}`;
   if (route.page === "replay") return `#/match/${route.matchId}/replay`;
+  if (route.page === "live_list") return "#/live";
+  if (route.page === "live") return `#/live/${route.matchId}`;
   if (route.page === "not_found") return "#/";
   const params = new URLSearchParams();
   if (route.season) params.set("season", String(route.season));

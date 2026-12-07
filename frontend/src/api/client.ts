@@ -35,7 +35,7 @@ export function errorMessage(status: number, body: unknown): string {
   return `Request failed (HTTP ${status})`;
 }
 
-async function request<T>(path: string, init: RequestInit = {}, okStatuses: number[] = []): Promise<T> {
+export async function request<T>(path: string, init: RequestInit = {}, okStatuses: number[] = []): Promise<T> {
   let response: Response;
   try {
     response = await fetch(path, { ...init, headers: { Accept: "application/json", ...init.headers } });

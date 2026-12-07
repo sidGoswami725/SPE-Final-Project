@@ -150,3 +150,72 @@ export interface PredictResponse {
   terminal: boolean;
   outcome: ChaseOutcome | null;
 }
+
+// ---------------------------------------------------------------------------------------------------------
+// Simulated Live (backend/app/schemas_live.py). A 2026 match revealed one entry at a time; nothing after the
+// current position is ever sent. `cursor` is an opaque signed token: send it back unchanged, never parse it.
+// ---------------------------------------------------------------------------------------------------------
+
+export type LiveStatus = "pre_match" | "first_innings" | "innings_break" | "chase" | "finished";
+
+/** Pre-match facts only; `teams` is alphabetical, so the list does not reveal who batted first. */
+export interface LiveMatch {
+  match_id: string;
+  date: string; // YYYY-MM-DD
+  season: number;
+  venue: string;
+  city: string | null;
+  teams: string[];
+}
+
+export interface LiveMatchList {
+  data_source: "simulated_live";
+  count: number;
+  model_version: string | null; // null when the model is not loaded
+  dataset_checksum: string;
+  matches: LiveMatch[];
+}
+
+export interface LiveScoreboard {
+  innings: number;
+  batting_team: string;
+  bowling_team: string;
+  runs: number;
+  wickets: number;
+  legal_balls: number;
+  overs: string;
+}
+
+export interface LiveResult {
+  outcome: ChaseOutcome;
+  winner: string;
+  win_by: Record<string, number>; // {"runs": n} or {"wickets": n}
+}
+
+export interface LiveSession {
+  session_id: string;
+  match_id: string;
+  data_source: "simulated_live";
+  model_version: string;
+  teams: string[]; // alphabetical
+  position: number; // entries revealed so far; 0 before the first ball
+  status: LiveStatus;
+  cursor: string; // opaque: the next request sends it back exactly as received
+  expires_at: string; // ISO datetime, fixed when the session started
+  scoreboard: LiveScoreboard | null; // the innings in progress (the first, until the chase starts)
+  first_innings: LiveScoreboard | null; // from the innings break
+  target: number | null; // from the innings break
+  win_probability: number | null; // P(chasing team wins), from the chase start
+  probability_source: "model" | "terminal" | null;
+  result: LiveResult | null; // only when finished
+}
+
+/** Start (entry null) and advance (the one newly revealed entry). */
+export interface LiveStepResponse extends LiveSession {
+  entry: TimelineEntry | null;
+}
+
+/** Every entry revealed so far, in order (for a page reload). */
+export interface LiveStateResponse extends LiveSession {
+  entries: TimelineEntry[];
+}

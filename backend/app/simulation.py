@@ -33,13 +33,13 @@ from pathlib import Path
 from typing import Protocol
 
 from ipl_core.chase import walk_chase
-from ipl_core.match import Innings, Match
+from ipl_core.match import Delivery, Innings, Match
 from ipl_core.splits import HOLDOUT
 from ipl_core.states import MatchState, match_states
 
 from app.matches import MatchStore
 from app.replay import Step, outcome_probability
-from app.schemas import ChaseStart, InningsBreak, StateFeatures, TimelineDelivery, overs
+from app.schemas import ChaseStart, InningsBreak, StateFeatures, TimelineDelivery, innings_overs, overs
 
 log = logging.getLogger("ipl_backend")
 
@@ -184,12 +184,13 @@ class Frame:
 def _innings_board(inn: Innings) -> Scoreboard:
     return Scoreboard(innings=inn.number, batting_team=inn.batting_team, bowling_team=inn.bowling_team,
                       runs=inn.runs, wickets=inn.wickets_fallen, legal_balls=inn.legal_balls,
-                      overs=overs(inn.legal_balls))
+                      overs=innings_overs(inn))
 
 
-def _chase_board(s: MatchState) -> Scoreboard:
+def _chase_board(s: MatchState, last: Delivery | None) -> Scoreboard:
+    """The chase after state `s`; `last` is the chase delivery it follows (None at the chase start)."""
     return Scoreboard(innings=2, batting_team=s.batting_team, bowling_team=s.bowling_team, runs=s.runs,
-                      wickets=s.wickets_fallen, legal_balls=s.legal_balls_bowled, overs=overs(s.legal_balls_bowled))
+                      wickets=s.wickets_fallen, legal_balls=s.legal_balls_bowled, overs=overs(last))
 
 
 def _first_innings_entry(view: Match, i: int) -> TimelineDelivery:
@@ -247,7 +248,8 @@ def frame(match: Match, k: int, bundle: Predictor, *, history: bool, last: int |
     result = None
     if current.is_terminal:
         result = Result(outcome=current.outcome, winner=view.winner, win_by=dict(view.win_by))
-    return Frame(k, FINISHED if current.is_terminal else CHASE, tuple(entries), _chase_board(current),
+    return Frame(k, FINISHED if current.is_terminal else CHASE, tuple(entries),
+                 _chase_board(current, by_seq[current.delivery_seq] if current.delivery_seq is not None else None),
                  first_board, view.target, probs[-1], "terminal" if current.is_terminal else "model", result, calls)
 
 

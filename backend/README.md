@@ -214,6 +214,14 @@ These go beyond contract revision 5 and the revision 6 proposals, and need agree
 | Chase situation | `state` (runs, balls and wickets remaining; run rates) on `chase_start` and on every chase delivery |
 | Over and ball | `over` (0-based) and `ball_in_over`, as in Cricsheet's `over.ball` |
 | Legal balls bowled | `legal_ball_number`: the running count, `null` on wides and no-balls. In the chase, use `120 - state.balls_remaining` instead |
+| Overs (`"12.0"`) | `overs` on match innings, replay steps and Simulated Live scoreboards: read from the latest delivery's `over` and `ball_in_over`. An over is complete after its sixth legal ball |
+
+**Overs and irregular overs.** Umpires occasionally allowed a 7-ball over or stopped at 5 balls; seven served
+matches have one (7 balls: 335994, 392198, 419155, 1136564; 5 balls: 335987, 336015, 501202; none in 2026).
+Labels stay as recorded (`10.7` is the seventh ball), and so do `legal_balls`, `legal_ball_number`,
+`balls_remaining` and every model feature. Only the `overs` strings are derived from the delivery's position,
+so the match overview, Historical Replay and Simulated Live agree: 335994's chase reads `12.0` after
+73 legal balls (dividing legal balls by six gave `12.1`).
 
 Errors use FastAPI's `{"detail": ...}` format:
 
@@ -434,6 +442,11 @@ pytest backend/tests
 
 The tests run the app in-process with FastAPI's `TestClient`, so no server needs to be started. They use
 the tracked fixtures in `data/fixtures/cricsheet` and the real bundle in `models/`.
+
+`test_overs.py` covers the overs notation: ordinary overs, wides and no-balls (including the first ball of an
+over), byes and leg-byes, the end of an innings, and the three fixtures with a 7-ball or 5-ball over. It also
+checks that the overview, replay steps and Simulated Live scoreboards agree, and that labels and legal-ball
+counts stay as recorded.
 
 Simulated Live tests (`test_simulated_live.py`, `test_cursor.py`) re-date a few fixtures to 2026 in a
 temporary directory, so they do not need the gitignored 2026 files. One test runs on the real 2026 season

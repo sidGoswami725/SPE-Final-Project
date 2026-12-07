@@ -25,3 +25,22 @@ describe("hash routes", () => {
     }
   });
 });
+
+describe("Simulated Live routes", () => {
+  it("parse the 2026 match list and one live match, separately from Historical Replay", () => {
+    expect(parseHash("#/live")).toEqual({ page: "live_list" });
+    expect(parseHash("#/live/")).toEqual({ page: "live_list" });
+    expect(parseHash("#/live/1527674")).toEqual({ page: "live", matchId: "1527674" });
+    expect(parseHash("#/match/1527674/replay")).toEqual({ page: "replay", matchId: "1527674" }); // unchanged
+  });
+
+  it("reject malformed live links", () => {
+    expect(parseHash("#/live/abc")).toEqual({ page: "not_found" });
+    expect(parseHash("#/live/1/replay")).toEqual({ page: "not_found" });
+    expect(parseHash("#/lively")).toEqual({ page: "not_found" });
+  });
+
+  it("round-trip", () => {
+    for (const hash of ["#/live", "#/live/1527674"]) expect(routeHash(parseHash(hash))).toBe(hash);
+  });
+});

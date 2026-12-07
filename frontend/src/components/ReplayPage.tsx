@@ -5,16 +5,11 @@ import { useApi } from "../hooks/useApi";
 import { routeHash } from "../hooks/useHashRoute";
 import { usePlayback } from "../hooks/usePlayback";
 import { buildFrames, chaseStartPosition, type Frame } from "../lib/frames";
-import { formatOvers } from "../lib/format";
-import {
-  ChaseCard,
-  DeliveryCard,
-  InningsBreakBanner,
-  ProbabilityCard,
-  ReplayHeader,
-  ResultBanner,
-  ScoreCard,
-} from "./Dashboard";
+import { historicalView } from "../lib/matchView";
+import { DeliveryTimeline } from "./match/DeliveryTimeline";
+import { Icon } from "./match/Icon";
+import { MatchHeader } from "./match/MatchHeader";
+import { Scoreboard } from "./match/Scoreboard";
 import { ErrorNotice, Loading } from "./Notice";
 import { PlaybackControls } from "./PlaybackControls";
 import { ProbabilityChart } from "./ProbabilityChart";
@@ -28,12 +23,13 @@ export function ReplayPage({ matchId, listHref }: { matchId: string; listHref: s
   const overviewHref = routeHash({ page: "match", matchId });
 
   return (
-    <section aria-label="Simulated-live replay">
-      <nav className="crumbs">
-        <a className="back-link" href={listHref}>
-          ← All matches
+    <section className="match-page" aria-label="Historical Replay">
+      <nav className="crumbs" aria-label="Breadcrumbs">
+        <a className="crumbs__link" href={listHref}>
+          <Icon name="back" size={16} />
+          All matches
         </a>
-        <a className="back-link" href={overviewHref}>
+        <a className="crumbs__link" href={overviewHref}>
           Match overview
         </a>
       </nav>
@@ -55,36 +51,36 @@ function Replay({ match, replay }: { match: MatchDetail; replay: ReplayTimeline 
   const [playback, dispatch] = usePlayback(replay.timeline.length);
   const frame = frames[playback.position] ?? frames[0]!;
   const chaseStart = chaseStartPosition(replay);
+  const view = useMemo(() => historicalView(frame, replay, match), [frame, replay, match]);
 
   return (
     <>
-      <ReplayHeader match={match} playing={playback.status === "playing"} />
-      <PlaybackControls playback={playback} dispatch={dispatch} chaseStart={chaseStart} label={positionLabel(frame)} />
-      {frame.phase === "innings_break" && <InningsBreakBanner frame={frame} replay={replay} />}
-      {frame.phase === "finished" && <ResultBanner frame={frame} match={match} />}
-      <div className="dashboard">
-        <ScoreCard frame={frame} replay={replay} />
-        <ProbabilityCard frame={frame} replay={replay} />
-        <ChaseCard frame={frame} replay={replay} />
-        <DeliveryCard delivery={frame.lastDelivery} />
+      <MatchHeader teams={view.teams} sides={view.sides} mode="historical" fixture={match} active={playback.status === "playing"} />
+      <Scoreboard view={view} />
+      <div className="match-analysis">
+        <ProbabilityChart
+          points={view.points}
+          chasingTeam={replay.chasing_team}
+          battingFirst={replay.defending_team}
+        />
+        <DeliveryTimeline items={view.items} sides={view.sides} />
       </div>
-      <ProbabilityChart points={frame.chasePoints} chasingTeam={replay.chasing_team} />
+      <PlaybackControls playback={playback} dispatch={dispatch} chaseStart={chaseStart} label={positionLabel(frame, view.battingOvers)} />
     </>
   );
 }
 
-export function positionLabel(frame: Frame): string {
+/** What the playback position is, e.g. "Chase · 11.0 overs" (overs as on the scoreboard). */
+export function positionLabel(frame: Frame, overs: string): string {
   switch (frame.phase) {
     case "pre_match":
       return "Ready to start";
     case "first_innings":
-      return `1st innings · ${formatOvers(frame.batting?.legalBalls ?? 0)} overs`;
+      return `1st innings · ${overs} overs`;
     case "innings_break":
       return "Innings break";
     case "chase":
-      return frame.lastDelivery
-        ? `Chase · ${formatOvers(frame.batting?.legalBalls ?? 0)} overs`
-        : "Chase about to start";
+      return frame.lastDelivery ? `Chase · ${overs} overs` : "Chase about to start";
     case "finished":
       return "Match complete";
   }
