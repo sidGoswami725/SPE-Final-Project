@@ -88,4 +88,4 @@ Setup instructions for each component will be added as it is implemented.
 | Name | GitHub |
 |---|---|
 | Siddharth Goswami | [@sidGoswami725](https://github.com/sidGoswami725) |
-| _teammate to add themselves in their first PR_ | |
+| Nishant Khatri | [@nishant-khatri17](https://github.com/nishant-khatri17) |
