@@ -33,6 +33,8 @@ from app.replay import (ReplayFinished, ReplayNotStarted, ReplayRegistry, build_
                         outcome_probability)
 from app.schemas import (HealthResponse, MatchDetail, MatchList, MatchSummary, PredictRequest, PredictResponse,
                          ReplayResponse, ReplayStateResponse, ReplayTimeline, VersionResponse)
+from app.simulated_live import LiveRuntime, load_live
+from app.simulated_live import router as simulated_live_router
 
 log = logging.getLogger("ipl_backend")
 
@@ -48,6 +50,8 @@ class Runtime:
     store: MatchStore = field(default_factory=MatchStore)
     data_error: str | None = None
     replays: ReplayRegistry = field(default_factory=ReplayRegistry)
+    live: LiveRuntime | None = None          # Simulated Live (app.simulated_live); None if unavailable
+    live_error: str | None = None
 
 
 def load_model(settings: Settings) -> Bundle:
@@ -74,6 +78,12 @@ def load_runtime(settings: Settings) -> Runtime:
         log.error("startup_error data: %s", exc)
     if not runtime.store.matches and runtime.data_error is None:
         runtime.data_error = f"no replayable matches in {settings.replay_data_dir}"
+    runtime.live, runtime.live_error = load_live(settings)
+    if runtime.live is not None:
+        log.info("simulated_live_loaded matches=%d dataset=%s", len(runtime.live.store.matches),
+                 runtime.live.store.checksum)
+    else:
+        log.warning("simulated_live_unavailable: %s", runtime.live_error)
     return runtime
 
 
@@ -86,6 +96,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(title="IPL Live Win Predictor API", version="1", lifespan=lifespan)
     app.add_exception_handler(RequestValidationError, validation_error)
     _add_routes(app)
+    app.include_router(simulated_live_router)
     return app
 
 

@@ -4,9 +4,16 @@ FastAPI service for the IPL Live Win Predictor (contract revision 5 section 4, w
 amendments). It lists historical IPL matches and serves each match's ball-by-ball timeline with the chasing
 team's win probability from the champion model. It also predicts a single match state.
 
-**Historical, not live.** Every match is historical Cricsheet data. Replay responses say
-`"data_source": "historical"`. "Simulated live" is a playback mode in the frontend: it steps through a
-historical timeline on a timer and is labelled as a replay. Nothing here is a live feed.
+**Historical, not live.** Every match is historical Cricsheet data. Nothing here is a live feed. There are
+two sections:
+
+| | Historical Replay | Simulated Live |
+|---|---|---|
+| Endpoints | `/api/matches/...` | `/api/simulated-live/...` ([below](#simulated-live)) |
+| Matches | usable 2008–2025 matches | the 70 usable 2026 matches |
+| What a response shows | the whole match: result, target and complete timeline | only what has happened so far; one entry per advance |
+| Session state | none, or per process (step-by-step replay) | none: a signed cursor travels with each request |
+| `data_source` | `"historical"` | `"simulated_live"` |
 
 Parsing, match states, features, delivery labels, the chase rules and prediction all come from
 `ipl_core`. The backend does not reimplement them.
@@ -37,6 +44,10 @@ with the reason, and the model-dependent endpoints answer 503.
 | `REPLAY_DATA_DIR` | `<repo>/data/raw/ipl_json` | Cricsheet JSON files; the match id is the file name |
 | `GIT_COMMIT` | unset, reported as `null` | Set by the image build; shown by `/version` |
 | `BUILD_TIME` | unset, reported as `null` | Set by the image build; shown by `/version` |
+| `SIMULATED_LIVE_DATA_DIR` | unset: Simulated Live answers 503 | Cricsheet JSON files; the usable 2026 matches in it are served. Set it explicitly, e.g. `data/raw/ipl_json` |
+| `SIMULATION_SECRET` | unset: Simulated Live answers 503 | HMAC-SHA256 key for session cursors. At least 32 characters, identical on every replica. A secret: never commit it |
+| `SIMULATION_TTL_SECONDS` | `21600` (6 hours) | Session lifetime, fixed when the session starts (1 s to 7 days) |
+| `SIMULATED_LIVE_DATASET_SHA256` | unset: not pinned | If set, Simulated Live refuses data with any other checksum |
 
 `data/raw/` exists only on the training machine (see `data/README.md`). Elsewhere, point
 `REPLAY_DATA_DIR` at a directory of Cricsheet files. For example, the tracked fixtures:
@@ -46,7 +57,8 @@ with the reason, and the model-dependent endpoints answer 503.
 Served matches:
 - Only matches that `ipl_core` marks usable are served. This excludes ties, no-results, DLS and
   reduced-overs matches, and incomplete records.
-- Only seasons 2008–2025 are served. The 2026 hold-out season is never served.
+- Historical Replay serves seasons 2008–2025 only. The 2026 season is never served there; it is the
+  Simulated Live season.
 
 ## Contract endpoints
 
@@ -233,10 +245,178 @@ Each response carries:
 
 State is kept in process memory: one replay per match, shared by all clients of that process.
 
+## Simulated Live
+
+A 2026 match as if it were happening now: each `advance` reveals the next delivery, and nothing after the
+current position is ever sent. The 2026 season was evaluated once in M8.2 and is the demonstration set
+(`ml/reports/m8-holdout-report.md`); the champion is used unchanged.
+
+| Method and path | Request | Result |
+|---|---|---|
+| `GET /api/simulated-live/matches` | – | The 70 usable 2026 matches, oldest first, pre-match facts only |
+| `POST /api/simulated-live/{id}/start` | – | A new session at position 0 (nothing revealed) and its cursor |
+| `POST /api/simulated-live/{id}/advance` | `{"cursor": "<cursor>"}` | The next single entry and a new cursor |
+| `GET /api/simulated-live/{id}/state?cursor=<cursor>` | – | Every entry revealed so far (for a page reload) |
+
+The code: `app/simulation.py` (what is known at a position; no HTTP), `app/cursor.py` (signing),
+`app/schemas_live.py` (strict response models) and `app/simulated_live.py` (the router). Parsing, chase
+states, features, labels and prediction come from `ipl_core` and the loaded bundle, as in Historical Replay.
+
+### A session
+
+Positions count revealed entries. Entries have the historical timeline's shapes (`delivery`,
+`innings_break`, `chase_start`), and once a match is finished its entries equal its Historical Replay
+timeline exactly:
+
+| Position | `status` | Entry | `target` | `win_probability` |
+|---|---|---|---|---|
+| 0 | `pre_match` | none | `null` | `null` |
+| 1 … n1 | `first_innings` | first-innings delivery | `null` | `null` |
+| n1 + 1 | `innings_break` | `innings_break` with the target | revealed | `null` |
+| n1 + 2 | `chase` | `chase_start`: state 0 | target | model |
+| later | `chase` | chase delivery with its state | target | model |
+| last | `finished` | the deciding delivery, with `outcome` | target | exactly 1.0 or 0.0 |
+
+```jsonc
+GET /api/simulated-live/matches
+{"data_source": "simulated_live", "count": 70, "model_version": "20261205-lr-3c091d5c8cc8",
+ "dataset_checksum": "sha256:f542bfd6ad0e59168073701f66344e38299645d4c778a4116f9bc6f2c212cc59",
+ "matches": [{"match_id": "1527674", "date": "2026-03-28", "season": 2026,
+              "venue": "M Chinnaswamy Stadium, Bengaluru", "city": "Bengaluru",
+              "teams": ["Royal Challengers Bengaluru", "Sunrisers Hyderabad"]}, ...]}
+
+POST /api/simulated-live/1527674/start
+{"session_id": "893fc767f575e2de1f6e888079c37770", "match_id": "1527674", "data_source": "simulated_live",
+ "model_version": "20261205-lr-3c091d5c8cc8", "teams": ["Royal Challengers Bengaluru", "Sunrisers Hyderabad"],
+ "position": 0, "status": "pre_match", "cursor": "v1.eyJkcyI6I…", "expires_at": "2026-12-07T10:18:49Z",
+ "scoreboard": null, "first_innings": null, "target": null, "win_probability": null,
+ "probability_source": null, "result": null, "entry": null}
+
+POST /api/simulated-live/1527674/advance   {"cursor": "v1.eyJkcyI6I…"}
+{..., "position": 1, "status": "first_innings", "cursor": "v1.…",
+ "scoreboard": {"innings": 1, "batting_team": "Sunrisers Hyderabad", "bowling_team": "Royal Challengers Bengaluru",
+                "runs": 0, "wickets": 0, "legal_balls": 1, "overs": "0.1"},
+ "first_innings": null, "target": null, "win_probability": null, "probability_source": null, "result": null,
+ "entry": {"seq": 1, "kind": "delivery", "innings": 1, "over": 0, "ball_in_over": 1, "legal_ball_number": 1,
+           "batting_team": "Sunrisers Hyderabad", "event": "0", "batter": "TM Head", "bowler": "JA Duffy",
+           "score": 0, "wickets": 0, "state": null, "win_probability": null, "outcome": null,
+           "delivery": {"runs_batter": 0, "runs_extras": 0, "runs_total": 0, "extras": {}, "wickets": []}}}
+
+// position 125: the innings break reveals the target
+{..., "position": 125, "status": "innings_break", "target": 202,
+ "first_innings": {"innings": 1, "batting_team": "Sunrisers Hyderabad", ..., "runs": 201, "wickets": 9, "overs": "20.0"},
+ "entry": {"seq": 125, "kind": "innings_break", "innings": null, "target": 202, "state": null, "win_probability": null}}
+
+// position 126: the chase starts; the first model prediction
+{..., "position": 126, "status": "chase", "win_probability": 0.24358801306074887, "probability_source": "model",
+ "entry": {"seq": 126, "kind": "chase_start", "innings": 2, "score": 0, "wickets": 0,
+           "state": {"runs_remaining": 202, "balls_remaining": 120, "wickets_remaining": 10,
+                     "current_run_rate": 0.0, "required_run_rate": 10.1},
+           "win_probability": 0.24358801306074887}}
+
+// position 227: the deciding delivery; the result appears only now
+{..., "position": 227, "status": "finished", "win_probability": 1.0, "probability_source": "terminal",
+ "result": {"outcome": "chase_won", "winner": "Royal Challengers Bengaluru", "win_by": {"wickets": 6}},
+ "entry": {"seq": 227, "kind": "delivery", "innings": 2, "over": 15, "ball_in_over": 4, "event": "4",
+           "score": 203, "wickets": 4, "state": {"runs_remaining": -1, "balls_remaining": 26, ...,
+           "required_run_rate": null}, "win_probability": 1.0, "outcome": "chase_won", ...}}
+
+POST /api/simulated-live/1527674/advance   {"cursor": "<the position-227 cursor>"}
+409 {"detail": "simulation finished; start a new session"}
+```
+
+`GET .../state?cursor=…` returns the same session fields as the response that issued the cursor, with
+`entries` (every revealed entry, in order) instead of `entry`.
+
+### The cursor
+
+```
+v1.<payload>.<signature>
+payload   = base64url(JSON {"ds": dataset checksum, "exp": expiry (Unix s), "mid": match id,
+                            "mv": model version, "pos": position, "sid": session id})   (sorted keys, compact)
+signature = base64url(HMAC-SHA256(SIMULATION_SECRET, "v1." + payload))
+```
+
+- **Stateless.** The server keeps nothing between requests: no Redis, no session registry, no sticky
+  sessions. Any replica with the same `SIMULATION_SECRET`, model and data can serve any request.
+- **Deterministic.** Each response is a pure function of the match, the position and the model. The
+  expiry is fixed when the session starts and copied forward, so the same cursor always gives the same
+  response and the same next cursor. A retried `advance` never advances twice; a client should ignore a
+  response whose position is not its own position + 1.
+- **Verified before use.** The signature is checked in constant time before anything in the payload is
+  trusted. The payload is readable by the client and holds nothing about the rest of the match.
+- **Dataset checksum.** `sha256:` + SHA-256 over the sorted lines `<file name> <file sha256>\n` of the
+  served 2026 files (the method of `data/manifest.yaml`). For the snapshot in `data/manifest.yaml` it is
+  `sha256:f542bfd6…c212cc59` (above). Pin it with `SIMULATED_LIVE_DATASET_SHA256` so a replica with
+  different files refuses to start Simulated Live instead of breaking sessions.
+
+### Errors
+
+| Status | When |
+|---|---|
+| 400 | A malformed or tampered cursor, one signed with another secret, or a cursor for a different match |
+| 404 | `match not found in the simulated-live set`: unknown, excluded or not a 2026 match |
+| 409 | The model version or the dataset checksum differs from the one the session started with (e.g. during a rolling update): start a new session |
+| 409 | `advance` on a finished simulation |
+| 410 | The session has expired |
+| 422 | A malformed match id, a missing cursor, or extra fields in the request body |
+| 503 | Simulated Live is not configured (no or short `SIMULATION_SECRET`, no data directory, bad TTL, checksum mismatch), its data could not be loaded, or the model is not loaded. Configuration problems are named in the detail; data-loading failures say only `simulated-live data could not be loaded (see server log)`, and the traceback and paths go to the server log. The secret is never shown |
+
+A configuration problem disables only Simulated Live: Historical Replay and `/health` are unaffected, and
+the reason is logged at startup (`simulated_live_unavailable: ...`).
+
+### No future data
+
+- **Built from the revealed match only.** Every response comes from a copy of the match cut after the
+  current entry (`simulation.revealed_view`). The winner, margin and super overs are blanked until the
+  revealed chase is decided. In the first innings the chasing innings and the target are absent from it.
+  Future deliveries never reach a score, a feature or a prediction.
+- **Predictions.** None in the first innings or at the break. From the chase start, each `advance` calls
+  `Bundle.predict_proba` once, on the current state from `ipl_core.states.match_states` of the revealed
+  match. The deciding delivery gets exactly 1.0 or 0.0, with no model call.
+- **Strict response models** (`extra="forbid"`) list every field. Never sent: the winner, result or margin
+  before the end; the target before the break; future deliveries; and any total length (entries,
+  deliveries or overs to come). The match list has no winner, margin, result, toss or target, and sorts
+  the teams alphabetically so that it does not show who batted first.
+- **No skipping ahead.** A client can only reach position n + 1 from a valid signed cursor for position n.
+- **Tested by comparison.** For every position of each test match, the frame equals the frame computed
+  from a copy whose future is replaced by a fake winner, margin and target and no later deliveries.
+
+What it cannot hide: the 2026 results are public, so this controls what the API reveals, not secrecy.
+Being in the list shows that a match was not a tie, no-result or DLS game. A batter recorded as absent hurt
+for the whole chase is known to the chase rules from the start, as in Cricsheet; it affects the state only
+when the innings needs that batter (contract amendment A8).
+
+### Running it locally
+
+```bash
+export SIMULATED_LIVE_DATA_DIR=data/raw/ipl_json          # needs the training machine's raw data
+export SIMULATION_SECRET="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
+uvicorn app.main:app --app-dir backend --reload
+curl -s localhost:8000/api/simulated-live/matches | head -c 400
+C=$(curl -s -X POST localhost:8000/api/simulated-live/1527674/start | python -c 'import json,sys; print(json.load(sys.stdin)["cursor"])')
+curl -s -X POST localhost:8000/api/simulated-live/1527674/advance -H 'content-type: application/json' -d "{\"cursor\": \"$C\"}"
+```
+
+With several local processes or replicas, give all of them the same `SIMULATION_SECRET`. In Kubernetes,
+put it in a Secret (or Vault) and mount the same 2026 files and model in every pod.
+
 ## Limitations
 
 - **Step-by-step replays are per process.** With several replicas, use the stateless `GET .../replay`
-  timeline, or sticky sessions.
+  timeline, or sticky sessions. (Simulated Live has no such limit: its sessions are cursors.)
+- **Simulated Live pacing is the client's.** A client may call `advance` as fast as it likes; it never
+  sees more than it advanced to. Rate-limit at the ingress if needed.
+- **Simulated Live is not in `/health`.** A missing secret or data directory disables only Simulated Live,
+  so readiness stays green for Historical Replay. Check the startup log or `GET /api/simulated-live/matches`
+  (503 with the reason).
+- **A corrupt match file disables Simulated Live.** If any numeric `<id>.json` in `SIMULATED_LIVE_DATA_DIR`
+  cannot be read, Simulated Live refuses to start rather than serve an incomplete season. The season of an
+  unreadable file is unknown, so when the directory is shared with Historical Replay a corrupt file of any
+  season disables Simulated Live (Historical Replay skips that file, as before). Files with non-numeric names
+  cannot be requested and are skipped with a warning.
+- **The data is parsed twice at startup** when both sections read the same directory (about 2 s each with
+  the full snapshot).
 - **No curated replay set yet.** `data/replay/` and its `index.json` from contract section 3 don't exist.
   The app serves every usable 2008–2025 match in `REPLAY_DATA_DIR`.
 - **Provisional labels.** The `event` grammar and the structured delivery fields are revision 6
@@ -254,3 +434,8 @@ pytest backend/tests
 
 The tests run the app in-process with FastAPI's `TestClient`, so no server needs to be started. They use
 the tracked fixtures in `data/fixtures/cricsheet` and the real bundle in `models/`.
+
+Simulated Live tests (`test_simulated_live.py`, `test_cursor.py`) re-date a few fixtures to 2026 in a
+temporary directory, so they do not need the gitignored 2026 files. One test runs on the real 2026 season
+(70 matches, the four M8.2 exclusions absent, the checksum above) and is skipped where `data/raw/` is
+missing.
