@@ -55,6 +55,8 @@ COPY ml/ ml/
 COPY models/ models/
 COPY data/manifest.yaml data/manifest.yaml
 COPY data/fixtures/ data/fixtures/
+# The frozen 2023 quality-gate evaluation set (ml/quality_gate.py; Jenkins "Quality gate" stage).
+COPY data/eval/ data/eval/
 COPY --from=dataset /data/ipl_json data/raw/ipl_json
 # The repository layout the tests expect: the archive at its manifest path (snapshot tests) and
 # .gitignore (a guard test checks that ml/reports stays tracked).

@@ -5,6 +5,9 @@ smoke_base_url: "{{ frontend_public_url }}"
 smoke_timeout: 30
 # The backend commit /version must report (the image tag being deployed).
 smoke_expected_commit: "{{ app_image_tag | default('') }}"
+# The champion bundle /version must report. Jenkins passes the version from models/champion.json of the commit
+# it built the images from. Empty (manual runs, verify-deployment.yml): only require that a model is reported.
+smoke_expected_model_version: ""
 # A documented match state for /api/predict (backend/README.md).
 smoke_predict_state:
   runs_remaining: 60

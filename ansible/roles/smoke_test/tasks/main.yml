@@ -56,13 +56,16 @@
         timeout: "{{ smoke_timeout }}"
       register: smoke_version
 
-    - name: Smoke | Require the deployed commit and a model version
+    - name: Smoke | Require the deployed commit and the expected model version
       ansible.builtin.assert:
         that:
           - smoke_version.json.git_commit is string
           - smoke_version.json.git_commit is match(smoke_expected_commit)
           - smoke_version.json.model_version | default('', true) | length > 0
-        fail_msg: "SMOKE FAILED: /version {{ smoke_version.json }} (expected commit {{ smoke_expected_commit }})"
+          - smoke_expected_model_version | length == 0 or smoke_version.json.model_version == smoke_expected_model_version
+        fail_msg: >-
+          SMOKE FAILED: /version {{ smoke_version.json }} (expected commit {{ smoke_expected_commit }},
+          model {{ smoke_expected_model_version | default('any', true) }})
         quiet: true
 
     # --- Historical Replay ----------------------------------------------------------------------------

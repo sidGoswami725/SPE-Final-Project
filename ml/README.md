@@ -16,6 +16,10 @@ does not use it. Cricket logic and features live in `ipl_core`, so these scripts
 | `configs/m4.yaml` | M4 | The M4 experiment: seed, grids, weighting experiment, analysis groups |
 | `package_bundle.py` | M5 | Package the frozen M4 model (byte copy, checksum-verified) as `models/<version>/`; `--set-champion` updates `models/champion.json` |
 | `evaluate_holdout.py` | M8.2 | One-time evaluation of the champion on the 2026 season (`--reproduce` re-checks it; `--write-report` re-renders the report from the record) |
+| `freeze_eval_set.py` | Task 5 | Run once: copy the 74 original 2023 files into `data/eval/validation-v1/` with a checksummed manifest (`--verify` rebuilds it byte for byte) |
+| `train_candidate.py`, `configs/candidate-lr.yaml` | Task 5 | Train one candidate bundle on the train split (2008–2022) into the gitignored `ml/outputs/candidates/` (`--compare-with <bundle>` checks reproducibility) |
+| `quality_gate.py` | Task 5 | The quality gate: candidate vs champion on the frozen 2023 set; `--check-champion` is the Jenkins stage |
+| `promote.py` | Task 5 | Gate a candidate and, only if it passes, add it to `models/` and replace `models/champion.json` atomically |
 | `adaptive_experiment.py`, `adaptive_report.py`, `configs/m8-adaptive.yaml` | M8.2.1 | Research-only chronological adaptation experiment on 2026, pre-registered; run once (`--reproduce`, `--write-report` as above) |
 
 ## Regenerating the datasets
@@ -131,3 +135,59 @@ Does retraining on completed 2026 matches improve predictions on later 2026 matc
 - **Research only.** Candidates, state-level predictions and the event log go to the gitignored
   `ml/outputs/m8-adaptive/`, never to `models/`. No candidate becomes the champion.
 - **Outputs:** the record; the report and `ml/reports/figures/m8-adaptive/` (four reliability diagrams).
+
+## Quality gate and model promotion (Task 5)
+
+```bash
+python ml/freeze_eval_set.py --verify                         # the frozen set is reproduced from the snapshot
+python ml/train_candidate.py                                  # stage ml/outputs/candidates/<version>/
+python ml/train_candidate.py --compare-with models/20261205-lr-3c091d5c8cc8   # ... and check it reproduces a bundle
+python ml/promote.py ml/outputs/candidates/<version> --dry-run                # gate report only
+python ml/promote.py ml/outputs/candidates/<version>                          # promote on a pass
+python ml/quality_gate.py --check-champion                    # what Jenkins runs before building images
+```
+
+**1. Frozen evaluation set.** `data/eval/validation-v1/` holds the 74 original Cricsheet files of the 2023
+season (71 usable, 8,428 states), `manifest.json` (per-file SHA-256, set checksum, counts) and `README.md`.
+`quality_gate.py` pins the set checksum, verifies every file and the counts, and builds the states with the
+installed `ipl_core`; they equal the M3 `validation.csv` rows. It is a regression set (the matches used to
+select M4), **not independent evaluation evidence**.
+
+**2. Candidate.** `train_candidate.py` fits one fixed configuration (`configs/candidate-lr.yaml` is the
+champion's M4 configuration; a different file defines a different candidate) on the **train split only**:
+`modeling.load_split` verifies checksums and refuses the 2026 hold-out, every season must be in 2008–2022,
+and no frozen-set match may be among the training rows. It fits twice and reloads the saved file: predictions
+must be identical (byte-identical files are not required). The bundle (metadata with configuration, data
+provenance, base rate, library versions, commit and whether the code had uncommitted changes) is staged in a
+temporary directory, checked with `load_bundle()` and renamed. Nothing under `models/` is touched.
+
+**3. Gate** (`docs/contracts.md` section 7):
+- Leakage: a bundle trained on 2023 or later is refused (exit 2).
+- Compare mode: paired match-level bootstrap of candidate − champion, 2000 resamples, seed 20261205, 95%
+  interval; margins 0.005 (match-weighted log-loss) and 0.002 (match-weighted Brier). Per metric:
+  non-inferior if the upper bound ≤ margin, regression if the lower bound > 0, otherwise inconclusive.
+- **Non-inferior on both → passed. A regression on either → failed. Otherwise inconclusive: passed only if
+  each inconclusive metric's mean difference ≤ its margin, and then promoted only with explicit human
+  approval (`--accept-inconclusive`).**
+- Identical predictions to the champion → failed (no change).
+- First-model mode (no champion): at least 10% better than the base rate in both metrics.
+- Accuracy, state-weighted metrics and ECE are reported, never decisive.
+
+Exit codes: 0 passed, 1 failed, 2 error, 3 passed but inconclusive (needs approval).
+
+**4. Promotion.** `promote.py` refuses a candidate trained from uncommitted code (`--dry-run` still gates it).
+On a pass it copies the bundle with `gate-report.json` into `models/<version>/` (temporary directory, then
+rename) and replaces `champion.json` atomically after validating it, with `previous`, the gate mode and
+outcome, human approval, the set checksum and the report's SHA-256. On rejection or any error, `models/`
+is unchanged; if the pointer write fails, the new bundle directory is removed again.
+
+**5. Deployment.** Review, commit and push the new bundle and `champion.json`. Jenkins re-runs the gate
+(`--check-champion`) before building images; the runtime image contains `models/` and the backend loads the
+champion at startup, so the rolling update, smoke tests and automatic rollback apply unchanged. Jenkins
+passes the version in `champion.json` to the smoke test, which requires `/version` to report it. Rollback:
+revert the promotion commit (or let Ansible roll back to the previous image, which holds the previous
+champion).
+
+Retraining the champion's configuration reproduces the champion (identical predictions; here also an
+identical file), so the gate reports "no change" and nothing is promoted. A genuinely new candidate needs a
+different configuration or new training data.

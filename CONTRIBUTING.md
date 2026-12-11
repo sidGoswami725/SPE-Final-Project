@@ -50,8 +50,10 @@ trained with one scikit-learn/XGBoost version must be loaded by the same version
 **Docker images.** Only Jenkins builds and pushes images to Docker Hub (amd64, on the Windows PC). Local images on
 the M1 are arm64 and are for development only. Never push them.
 
-**Model bundles.** Train on the remote machine, then commit the resulting bundle under `models/` on an `ml/` branch
-and open a PR. The pipeline runs the quality gate before anything is deployed.
+**Model bundles.** Train a candidate on the remote machine (`ml/train_candidate.py`) and promote it with
+`ml/promote.py`, which adds it to `models/` only if it passes the quality gate. Commit the bundle and
+`models/champion.json` on an `ml/` branch and open a PR. Jenkins re-runs the gate on `main` before anything is
+built or deployed (`ml/README.md`).
 
 ## Secrets
 
