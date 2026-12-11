@@ -1,6 +1,6 @@
 // IPL Live Win Predictor - CI/CD pipeline (docs/jenkins.md)
 //
-//   Checkout main -> Test (backend + frontend in parallel, JUnit) -> [Task 5: MLOps quality gate]
+//   Checkout main -> Test (backend + frontend in parallel, JUnit) -> MLOps quality gate
 //   -> Build runtime images -> Publish to Docker Hub (immutable commit-SHA tags) -> Deploy with Ansible
 //
 // Everything runs on the WSL2 agent: the Docker Desktop engine, kubectl (context docker-desktop) and the
@@ -96,9 +96,26 @@ pipeline {
             }
         }
 
-        // ---- Task 5: MLOps quality gate ------------------------------------------------------------
-        // Add the model quality-gate stage here. Image build, publishing and deployment below run only
-        // when every earlier stage has passed.
+        stage('Quality gate') {
+            steps {
+                // ml/quality_gate.py --check-champion in the backend test image built above (ipl_core,
+                // ml/, models/ and the frozen 2023 set data/eval/validation-v1): the champion named by
+                // models/champion.json must load and pass the gate that admitted it (docs/contracts.md
+                // section 7). Exit 1 (failed) or 2 (invalid set or bundle) stops the build here: nothing is
+                // built, published or deployed, and the running champion keeps serving. Read-only.
+                sh '''#!/usr/bin/env bash
+                    set -euxo pipefail
+                    mkdir -p "$CI_DIR/reports"
+                    docker run --rm -v "$WORKSPACE/$CI_DIR/reports:/reports" "ipl-backend-test:$IMAGE_TAG" \
+                        python ml/quality_gate.py --check-champion --report /reports/quality-gate.json
+                '''
+            }
+            post {
+                always {
+                    archiveArtifacts artifacts: '.ci/reports/quality-gate.json', allowEmptyArchive: true
+                }
+            }
+        }
 
         stage('Build images') {
             steps {
@@ -177,7 +194,8 @@ pipeline {
                     // backend uses (annotation written by Ansible). Only "matches"/"differs" is printed.
                     // deploy.yml reads SIMULATION_SECRET from the environment, checks both images on
                     // Docker Hub, deploys, verifies the rollout, runs the smoke tests and rolls back
-                    // (and fails) if anything goes wrong.
+                    // (and fails) if anything goes wrong. The smoke test also requires /version to report
+                    // the champion named by models/champion.json of this commit (the one the gate checked).
                     sh '''#!/usr/bin/env bash
                         set -euo pipefail
                         deployed=$(kubectl --context "$K8S_CONTEXT" -n "$K8S_NAMESPACE" get deployment ipl-backend --ignore-not-found -o jsonpath='{.spec.template.metadata.annotations.ipl-win-predictor/simulation-secret-sha256}')
@@ -190,8 +208,10 @@ pipeline {
                             echo "ERROR: ipl-simulation-secret differs from the secret the running backend uses. Jenkins does not rotate it; correct the credential (docs/jenkins.md)." >&2
                             exit 1
                         fi
+                        expected_model=$(python3 -c 'import json; print(json.load(open("models/champion.json"))["version"])')
+                        echo "Expected champion model: $expected_model"
                         export ANSIBLE_CONFIG="$WORKSPACE/ansible/ansible.cfg"
-                        "$ANSIBLE_PLAYBOOK" ansible/playbooks/deploy.yml -e app_image_tag="$IMAGE_TAG" -e app_build_number="$BUILD_NUMBER" -e image_source=registry
+                        "$ANSIBLE_PLAYBOOK" ansible/playbooks/deploy.yml -e app_image_tag="$IMAGE_TAG" -e app_build_number="$BUILD_NUMBER" -e image_source=registry -e smoke_expected_model_version="$expected_model"
                     '''
                 }
             }

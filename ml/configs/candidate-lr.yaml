@@ -1,0 +1,23 @@
+# Candidate model training (ml/train_candidate.py), read by the MLOps quality gate workflow.
+#
+# This is the champion's frozen M4 configuration (ml/configs/m4.yaml selection, recorded in
+# models/20261205-lr-3c091d5c8cc8/metadata.json). Nothing here was tuned for this file: a different value
+# defines a different candidate, which must then pass the quality gate (ml/quality_gate.py) to be promoted.
+#
+# Data: the training split only (2008-2022). Validation (2023) is the gate's frozen evaluation set, test
+# (2024-2025) is final evaluation only, and the 2026 season is never used for training or selection.
+
+name: lr-m4-config
+seed: 20261205
+data_dir: data/processed/states-v2     # the M3 build (python ml/build_datasets.py); manifest checksums verified
+output_dir: ml/outputs/candidates      # gitignored staging area; promotion copies a passing bundle to models/
+training_split: train                  # the only accepted value
+eval_set: data/eval/validation-v1      # none of its matches may appear in the training rows
+
+model:
+  algorithm: logistic_regression
+  scaler: standard
+  C: 0.001
+  weighting: state                     # every training state has weight 1
+  quantiles: 1000                      # unused by the standard scaler; kept as in configs/m4.yaml
+  max_iter: 10000

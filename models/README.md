@@ -5,7 +5,7 @@ Versioned model bundles served by the application. They are loaded with `ipl_cor
 
 ```
 models/
-  champion.json                    # {"version": "<bundle>", "previous": ..., "set_at": ..., "set_by": ...}
+  champion.json                    # {"version": "<bundle>", "previous": ..., "gate": {...}, ...}
   20261205-lr-3c091d5c8cc8/
     model.joblib                   # scikit-learn Pipeline over the nine ipl_core.FEATURE_COLUMNS
     metadata.json                  # see below
@@ -34,6 +34,11 @@ never edited. It is recorded in `ml/reports/m8-holdout-results.json` and `ml/rep
 Rules:
 - Bundles are never edited or overwritten. A new model gets a new directory: `ml/package_bundle.py`
   refuses an existing version.
-- `champion.json` is replaced atomically; `previous` names the bundle it replaced. It is currently set
-  by `python ml/package_bundle.py --set-champion`. An automated quality gate is not implemented yet.
+- `champion.json` is replaced atomically; `previous` names the bundle it replaced. The current pointer
+  was set by `python ml/package_bundle.py --set-champion` before the quality gate existed, so Jenkins checks
+  it with the gate's first-model rule.
+- **New champions are promoted only by `python ml/promote.py`** after passing the quality gate
+  (`ml/README.md`, "Quality gate and model promotion"). A promoted bundle also holds its `gate-report.json`,
+  and `champion.json` then records the gate: mode, result, outcome, human approval, evaluation-set
+  checksum and the report's SHA-256. Earlier bundles are never deleted, so `previous` stays loadable.
 - Joblib files are pickles. Load bundles only from this repository.
