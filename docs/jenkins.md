@@ -21,10 +21,14 @@ Desktop Kubernetes.
 | Checkout | Fetches `main` with the agent's Linux git (the controller's Git tool is `git.exe`), cleans the workspace, records the full commit SHA and the image tag (its first 12 characters) | stop |
 | Test: Backend tests | `docker build -f backend/Dockerfile --target test .` then runs the image: pytest for `ipl_core`, `backend`, `ml`; report `.ci/reports/python-junit.xml` | stop: nothing is built or published |
 | Test: Frontend tests | `docker build --target build frontend`, then in that image `npm test` (Vitest, with a JUnit report `.ci/reports/frontend-junit.xml`) and `npm run typecheck` | stop: nothing is built or published |
-| *(Task 5)* | *MLOps quality gate goes between the tests and the image build* | |
+| Quality gate | In the backend test image: `python ml/quality_gate.py --check-champion`. The champion named by `models/champion.json` must load and pass the gate that admitted it, on the frozen 2023 set `data/eval/validation-v1` (re-compared with `previous` for a compare-mode promotion; first-model rule otherwise). Report `.ci/reports/quality-gate.json` (archived). Read-only | stop: nothing is built, published or deployed; the running champion keeps serving |
 | Build images | `scripts/build-images.sh` with `IMAGE_NAMESPACE=sidgoswami725` (runtime targets, SHA tag only, refuses a dirty tree); checks that both images carry `org.opencontainers.image.revision` = the commit | stop |
 | Publish to Docker Hub | Logs in with `dockerhub-credentials` (token on stdin, per-build Docker config). For each image: tag not on Docker Hub → push; tag already there → **not overwritten**: pulled and its revision label checked. Records the digests in `.ci/image-digests.txt` (archived) | stop: nothing is deployed |
-| Deploy to Kubernetes | Checks that `ipl-simulation-secret` is the secret the running backend uses (hash comparison, prints only match/differs), then `ansible-playbook ansible/playbooks/deploy.yml -e app_image_tag=<sha12> -e app_build_number=<build> -e image_source=registry` | Ansible rolls back to the previous version, verifies it and fails, so the build fails |
+| Deploy to Kubernetes | Checks that `ipl-simulation-secret` is the secret the running backend uses (hash comparison, prints only match/differs), then `ansible-playbook ansible/playbooks/deploy.yml -e app_image_tag=<sha12> -e app_build_number=<build> -e image_source=registry -e smoke_expected_model_version=<version in models/champion.json>` (the smoke test then requires `/version` to report that champion) | Ansible rolls back to the previous version, verifies it and fails, so the build fails |
+
+The quality gate only verifies what is committed: training a candidate and promoting it happen on the ML
+machine (`ml/README.md`, "Quality gate and model promotion"); a promotion reaches the cluster as a normal
+commit to `main`. Gate exit codes: 0 passed, 1 failed, 2 error (invalid set or bundle).
 
 Both test stages publish JUnit results ("Test Result" in the build). `post` always deletes the Docker
 login (per-build config) and the two test images, and archives the digest file. Images are never tagged

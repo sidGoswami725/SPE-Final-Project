@@ -11,6 +11,7 @@
 !models/
 !data/manifest.yaml
 !data/fixtures/
+!data/eval/
 !data/snapshots/
 !scripts/prepare_dataset.py
 !.gitignore

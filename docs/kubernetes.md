@@ -89,7 +89,8 @@ Jenkins runs this playbook for every push to `main` with `image_source=registry`
 4. Backend: apply, wait for the rollout, verify (image on every pod, all Ready, `/health` ok,
    `/version` reports the commit on every sample). Frontend: apply, wait, verify (`GET /` serves the app).
 5. **Smoke test** through `http://localhost:8090`: the React app and its script bundle; `/health` (model and
-   1,115 matches loaded); `/version` (the commit); Historical Replay (1,115 matches, 2008–2025 only, a full
+   1,115 matches loaded); `/version` (the commit and, when Jenkins passes `smoke_expected_model_version`, the champion model
+   version from `models/champion.json`); Historical Replay (1,115 matches, 2008–2025 only, a full
    replay, a prediction; the 2026 match is not served); Simulated Live (70 matches, pinned data checksum,
    start / advance / advance / state); **cross-replica**: a session started on one backend pod is continued
    on the other (proves every replica has the same secret).

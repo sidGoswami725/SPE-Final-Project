@@ -66,15 +66,17 @@ Status is updated as each component actually works end-to-end — a config file 
 
 | Component | Status |
 |---|---|
-| Repository and collaboration workflow | In progress |
-| Jenkins pipeline + GitHub webhook | Not started |
-| Docker images + Docker Compose + Docker Hub | Not started |
-| Ansible roles + Kubernetes deployment | Not started |
-| Rolling updates, rollback, HPA | Not started |
-| Data pipeline + feature engineering | Not started |
-| Model training + quality gate | Not started |
-| Simulator, API, live updates | Not started |
-| React dashboard | Not started |
+| Repository and collaboration workflow | Done: feature branches and reviewed pull requests ([CONTRIBUTING.md](CONTRIBUTING.md)) |
+| Data pipeline + feature engineering | Done: pinned Cricsheet snapshot, shared `ipl_core` features ([ml/README.md](ml/README.md)) |
+| Model training + evaluation | Done: Logistic Regression champion, XGBoost evaluated ([ml/README.md](ml/README.md)) |
+| MLOps quality gate + model promotion | Done: frozen 2023 set, paired-bootstrap gate, gated promotion, Jenkins stage ([ml/README.md](ml/README.md)); the stage awaits its first pipeline run |
+| API, Historical Replay, Simulated Live | Done: FastAPI backend ([backend/README.md](backend/README.md)) |
+| React dashboard | Done ([frontend/README.md](frontend/README.md)) |
+| Docker images + Docker Compose + Docker Hub | Done ([docs/docker.md](docs/docker.md)) |
+| Ansible roles + Kubernetes deployment | Done: probes, rolling updates, smoke tests, automatic rollback ([docs/kubernetes.md](docs/kubernetes.md)) |
+| Jenkins CI/CD pipeline | Done: automated tests, quality gate, Docker image publication and Ansible deployment ([docs/jenkins.md](docs/jenkins.md)). GitHub webhook configured; automatic push-trigger verification pending |
+| Real-time live data feed | Not started (Simulated Live replays 2026 matches instead) |
+| Horizontal Pod Autoscaler | Not started |
 | HashiCorp Vault | Not started |
 | ELK + Kibana dashboards | Not started |
 
