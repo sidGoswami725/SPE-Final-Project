@@ -23,8 +23,8 @@ Desktop Kubernetes.
 | Test: Frontend tests | `docker build --target build frontend`, then in that image `npm test` (Vitest, with a JUnit report `.ci/reports/frontend-junit.xml`) and `npm run typecheck` | stop: nothing is built or published |
 | Quality gate | In the backend test image: `python ml/quality_gate.py --check-champion`. The champion named by `models/champion.json` must load and pass the gate that admitted it, on the frozen 2023 set `data/eval/validation-v1` (re-compared with `previous` for a compare-mode promotion; first-model rule otherwise). Report `.ci/reports/quality-gate.json` (archived). Read-only | stop: nothing is built, published or deployed; the running champion keeps serving |
 | Build images | `scripts/build-images.sh` with `IMAGE_NAMESPACE=sidgoswami725` (runtime targets, SHA tag only, refuses a dirty tree); checks that both images carry `org.opencontainers.image.revision` = the commit | stop |
-| Publish to Docker Hub | Logs in with `dockerhub-credentials` (token on stdin, per-build Docker config). For each image: tag not on Docker Hub → push; tag already there → **not overwritten**: pulled and its revision label checked. Records the digests in `.ci/image-digests.txt` (archived) | stop: nothing is deployed |
-| Deploy to Kubernetes | Checks that `ipl-simulation-secret` is the secret the running backend uses (hash comparison, prints only match/differs), then `ansible-playbook ansible/playbooks/deploy.yml -e app_image_tag=<sha12> -e app_build_number=<build> -e image_source=registry -e smoke_expected_model_version=<version in models/champion.json>` (the smoke test then requires `/version` to report that champion) | Ansible rolls back to the previous version, verifies it and fails, so the build fails |
+| Publish to Docker Hub | Logs in with the Docker Hub user and token (`dockerhub-credentials`, or Vault with `SECRETS_FROM=vault`; token on stdin, per-build Docker config). For each image: tag not on Docker Hub → push; tag already there → **not overwritten**: pulled and its revision label checked. Records the digests in `.ci/image-digests.txt` (archived) | stop: nothing is deployed |
+| Deploy to Kubernetes | Checks that `SIMULATION_SECRET` (`ipl-simulation-secret`, or Vault) is the secret the running backend uses (hash comparison, prints only match/differs), then `ansible-playbook ansible/playbooks/deploy.yml -e app_image_tag=<sha12> -e app_build_number=<build> -e image_source=registry -e smoke_expected_model_version=<version in models/champion.json>` (the smoke test then requires `/version` to report that champion) | Ansible rolls back to the previous version, verifies it and fails, so the build fails |
 
 The quality gate only verifies what is committed: training a candidate and promoting it happen on the ML
 machine (`ml/README.md`, "Quality gate and model promotion"); a promotion reaches the cluster as a normal
@@ -49,6 +49,7 @@ Pipeline job, *Definition: Pipeline script from SCM*:
 | Script Path | `Jenkinsfile` |
 | Lightweight checkout | off |
 | Build Triggers | *GitHub hook trigger for GITScm polling* (also set by `triggers { githubPush() }`) |
+| Parameters | `SECRETS_FROM` (`jenkins` default, `vault`), defined by the `Jenkinsfile`; *Build with Parameters* appears after the first build with it |
 
 ## Credentials
 
@@ -57,7 +58,17 @@ Pipeline job, *Definition: Pipeline script from SCM*:
 | `dockerhub-credentials` | Username with password | Docker Hub user `sidgoswami725` and an access token with read/write scope |
 | `ipl-simulation-secret` | Secret text | `SIMULATION_SECRET`: **the same value as `/root/.config/ipl/simulation_secret`**, which the cluster uses |
 
-Jenkins masks both in the log; Ansible tasks that touch the secret run with `no_log`. Jenkins never rotates
+Where the pipeline reads them depends on the `SECRETS_FROM` build parameter: `jenkins` (default, the
+credentials above) or `vault` (HashiCorp Vault through the AppRole credential below, [vault.md](vault.md)).
+Webhook builds use the default.
+
+| ID | Kind | Content |
+|---|---|---|
+| `vault-approle` | Vault App Role Credential (HashiCorp Vault plugin) | role_id and secret_id of AppRole `jenkins`, path `approle`. Read-only policy on the two secrets, never the root token ([vault.md](vault.md#setup)) |
+
+Keep `dockerhub-credentials` and `ipl-simulation-secret` as the fallback until Vault-mode builds succeed.
+
+Jenkins masks the values in the log in both modes; Ansible tasks that touch the secret run with `no_log`. Jenkins never rotates
 the secret: if the credential differs from the running backend's secret, the Deploy stage stops before
 Ansible runs. To rotate it deliberately, use Ansible directly ([kubernetes.md](kubernetes.md#secret-handling)),
 then update the credential.
@@ -86,8 +97,8 @@ The value goes from the file through a pipe into Jenkins, which stores it encryp
 an API token: `clip.exe < /root/.config/ipl/simulation_secret` (copies it to the Windows clipboard without
 showing it), paste it into *Manage Jenkins > Credentials > System > Global > Add Credentials > Secret text*
 with ID `ipl-simulation-secret`, then clear the clipboard, including Windows clipboard history (Win+V).
-The first build confirms the value: the Deploy stage prints `ipl-simulation-secret matches the secret the
-running backend uses`.
+The first build confirms the value: the Deploy stage prints `SIMULATION_SECRET (from jenkins) matches the
+secret the running backend uses`.
 
 ## Docker Hub
 
@@ -118,6 +129,21 @@ repository that does not exist creates it with the account's default visibility,
    WSL; no ngrok needed) and refuses to start unless the secret file is root-owned with mode 0600/0400.
    `REFRESH_AGENT_JAR=1` downloads a matching `agent.jar` after a Jenkins upgrade.
 5. *Manage Jenkins > Nodes*: `wsl2-agent` is online.
+6. Vault, only for `SECRETS_FROM=vault` builds ([vault.md](vault.md)). Vault runs in development mode, so a
+   Docker Desktop or Windows restart empties it. In WSL as root, from the repository root:
+
+   ```bash
+   bash scripts/vault-port-forward.sh       # separate terminal that stays open (127.0.0.1:8200 only)
+   export ANSIBLE_CONFIG=ansible/ansible.cfg; P=/root/.venvs/spe-ansible/bin/ansible-playbook
+   $P ansible/playbooks/vault.yml --tags configure
+   ( read -rsp 'Docker Hub access token: ' DOCKERHUB_TOKEN; echo; export DOCKERHUB_TOKEN
+     $P ansible/playbooks/vault.yml --tags seed )
+   $P ansible/playbooks/vault.yml --tags verify   # must end with VAULT VERIFY PASSED
+   ```
+
+   If `kubectl -n vault get pods` shows the same pod as before (no restart), Vault kept its data and
+   only the port-forward needs starting; `verify` tells you which case applies. Until Vault is
+   reseeded, use `SECRETS_FROM=jenkins`.
 
 The GitHub webhook (`<public Jenkins URL>/github-webhook/`, content type `application/json`, push events)
 needs a public URL for Jenkins (ngrok). Without it, start builds with *Build Now*.
@@ -130,7 +156,8 @@ needs a public URL for Jenkins (ngrok). Without it, start builds with *Build Now
 | `ERROR: uncommitted changes` in Build images | The workspace is dirty. Pipeline output must stay under `.ci/` (ignored); checkout runs `git clean -ffdx` |
 | `PREFLIGHT FAILED: ... is not published on Docker Hub for linux/amd64 (HTTP 404)` | A repository is private or the push failed; make both repositories public |
 | `exists but is not public` in Publish | Same: the tag is there but the public API cannot see it |
-| `ipl-simulation-secret differs from the secret the running backend uses` | The credential holds a different value; recreate it from the WSL file (above) |
+| `SIMULATION_SECRET (from jenkins) differs from the secret the running backend uses` | The credential holds a different value; recreate it from the WSL file (above). `(from vault)`: reseed Vault ([vault.md](vault.md#after-a-vault-restart)) |
+| `SECRETS_FROM=vault` build fails in `withVault` | Vault not running, not reseeded after a restart, or the port-forward is down ([vault.md](vault.md#troubleshooting)); use `SECRETS_FROM=jenkins` meanwhile |
 | `DEPLOYMENT FAILED (...) \|\| ROLLED BACK, previous version verified` | The new version failed rollout or smoke checks; the previous version is serving. See the Ansible output above that line |
 | `ROLLBACK INCOMPLETE - manual action needed` | See [kubernetes.md](kubernetes.md#automatic-rollback) |
 | `Credentials ... could not be found` | Create the credential with exactly the ID in the table |

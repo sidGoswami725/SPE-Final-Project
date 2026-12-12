@@ -1,0 +1,89 @@
+# HashiCorp Vault in DEVELOPMENT MODE (docs/vault.md). Not production-grade:
+#   - in-memory storage: every pod restart starts an empty, unsealed Vault; re-run
+#     ansible/playbooks/vault.yml to configure and reseed it
+#   - plain HTTP (no TLS); reachable only inside the cluster and through a 127.0.0.1 port-forward
+#   - the root token is set from the Secret {{ vault_root_secret_name }} (created by Ansible, never in Git),
+#     and dev mode prints it in this pod's log
+# One replica, Recreate: a second dev-mode pod would be a separate, empty Vault.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vault
+  namespace: {{ vault_namespace }}
+  labels:
+    app.kubernetes.io/name: vault
+    app.kubernetes.io/part-of: ipl-win-predictor
+    app.kubernetes.io/managed-by: ansible
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: vault
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: vault
+        app.kubernetes.io/part-of: ipl-win-predictor
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: {{ vault_run_as_user }}
+        runAsGroup: {{ vault_run_as_group }}
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: vault
+          image: {{ vault_image }}
+          imagePullPolicy: IfNotPresent
+          # docker-entrypoint.sh turns "server" into: vault server -config=/vault/config
+          #   -dev-root-token-id=$VAULT_DEV_ROOT_TOKEN_ID -dev-listen-address=$VAULT_DEV_LISTEN_ADDRESS ...
+          # -dev-no-store-token: do not write the root token to a file in the container.
+          args: ["server", "-dev", "-dev-no-store-token"]
+          env:
+            - name: VAULT_DEV_LISTEN_ADDRESS
+              value: "0.0.0.0:{{ vault_port }}"
+            - name: VAULT_DEV_ROOT_TOKEN_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ vault_root_secret_name }}
+                  key: token
+          ports:
+            - name: http
+              containerPort: {{ vault_port }}
+              protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /v1/sys/health
+              port: http
+            periodSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /v1/sys/health
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 20
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: {{ vault_cpu_request }}
+              memory: {{ vault_memory_request }}
+            limits:
+              cpu: "{{ vault_cpu_limit }}"
+              memory: {{ vault_memory_limit }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 16Mi

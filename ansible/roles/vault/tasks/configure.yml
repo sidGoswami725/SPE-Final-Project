@@ -1,0 +1,194 @@
+---
+# KV v2 at secret/, the read-only policy jenkins-ci and the AppRole 'jenkins' with a fixed role_id and
+# secret_id (kept in root-only files), so the Jenkins credential stays valid after a Vault pod restart and
+# reseed. Idempotent: each object is read first and written only when it differs. Every call that carries
+# the root token or an AppRole identifier has no_log.
+
+- name: Configure | Connect
+  ansible.builtin.import_tasks: connect.yml
+
+# --- KV version 2 ---------------------------------------------------------------------------------------
+- name: Configure | Read the {{ vault_kv_mount }}/ mount
+  ansible.builtin.uri:
+    url: "{{ vault_addr }}/v1/sys/mounts/{{ vault_kv_mount }}"
+    headers: {X-Vault-Token: "{{ vault_root_token }}"}
+    status_code: [200, 400]
+  register: vault_kv_mount_info
+  no_log: true
+
+- name: Configure | Enable KV version 2 at {{ vault_kv_mount }}/
+  ansible.builtin.uri:
+    url: "{{ vault_addr }}/v1/sys/mounts/{{ vault_kv_mount }}"
+    method: POST
+    headers: {X-Vault-Token: "{{ vault_root_token }}"}
+    body_format: json
+    body: {type: kv, options: {version: "2"}}
+    status_code: [204]
+  when: vault_kv_mount_info.status == 400
+  changed_when: true
+  no_log: true
+
+- name: Configure | Re-read the {{ vault_kv_mount }}/ mount
+  ansible.builtin.uri:
+    url: "{{ vault_addr }}/v1/sys/mounts/{{ vault_kv_mount }}"
+    headers: {X-Vault-Token: "{{ vault_root_token }}"}
+  register: vault_kv_mount_info
+  no_log: true
+
+- name: Configure | Require KV version 2
+  ansible.builtin.assert:
+    that:
+      - vault_kv_mount_info.json.data.type == 'kv'
+      - (vault_kv_mount_info.json.data.options | default({}, true)).version | default('1') == '2'
+    fail_msg: "VAULT FAILED: {{ vault_kv_mount }}/ is not a KV version 2 mount."
+    success_msg: "{{ vault_kv_mount }}/ is KV version 2"
+    quiet: true
+
+# --- Policy ---------------------------------------------------------------------------------------------
+- name: Configure | Read policy {{ vault_jenkins_policy }}
+  ansible.builtin.uri:
+    url: "{{ vault_addr }}/v1/sys/policies/acl/{{ vault_jenkins_policy }}"
+    headers: {X-Vault-Token: "{{ vault_root_token }}"}
+    status_code: [200, 404]
+  register: vault_policy_info
+  no_log: true
+
+- name: Configure | Write policy {{ vault_jenkins_policy }}
+  ansible.builtin.uri:
+    url: "{{ vault_addr }}/v1/sys/policies/acl/{{ vault_jenkins_policy }}"
+    method: PUT
+    headers: {X-Vault-Token: "{{ vault_root_token }}"}
+    body_format: json
+    body: {policy: "{{ vault_policy_text }}"}
+    status_code: [204]
+  when: vault_policy_info.status == 404 or vault_policy_info.json.data.policy != vault_policy_text
+  changed_when: true
+  no_log: true
+  vars:
+    vault_policy_text: "{{ lookup('ansible.builtin.file', 'jenkins-ci.hcl') }}"
+
+# --- AppRole --------------------------------------------------------------------------------------------
+- name: Configure | Read the enabled auth methods
+  ansible.builtin.uri:
+    url: "{{ vault_addr }}/v1/sys/auth"
+    headers: {X-Vault-Token: "{{ vault_root_token }}"}
+  register: vault_auth_info
+  no_log: true
+
+- name: Configure | Enable AppRole at approle/
+  ansible.builtin.uri:
+    url: "{{ vault_addr }}/v1/sys/auth/approle"
+    method: POST
+    headers: {X-Vault-Token: "{{ vault_root_token }}"}
+    body_format: json
+    body: {type: approle}
+    status_code: [204]
+  when: "'approle/' not in vault_auth_info.json.data"
+  changed_when: true
+  no_log: true
+
+- name: Configure | Read role {{ vault_jenkins_role }}
+  ansible.builtin.uri:
+    url: "{{ vault_addr }}/v1/auth/approle/role/{{ vault_jenkins_role }}"
+    headers: {X-Vault-Token: "{{ vault_root_token }}"}
+    status_code: [200, 404]
+  register: vault_role_info
+  no_log: true
+
+- name: Configure | Write role {{ vault_jenkins_role }}
+  ansible.builtin.uri:
+    url: "{{ vault_addr }}/v1/auth/approle/role/{{ vault_jenkins_role }}"
+    method: POST
+    headers: {X-Vault-Token: "{{ vault_root_token }}"}
+    body_format: json
+    body:
+      bind_secret_id: true
+      token_policies: ["{{ vault_jenkins_policy }}"]
+      token_ttl: "{{ vault_jenkins_token_ttl | int }}"
+      token_max_ttl: "{{ vault_jenkins_token_max_ttl | int }}"
+      token_bound_cidrs: "{{ vault_jenkins_bound_cidrs }}"
+      secret_id_bound_cidrs: "{{ vault_jenkins_bound_cidrs }}"
+      secret_id_ttl: 0
+      secret_id_num_uses: 0
+    status_code: [204]
+  when: >-
+    vault_role_info.status == 404
+    or not vault_role.bind_secret_id
+    or vault_role.token_policies != [vault_jenkins_policy]
+    or vault_role.token_ttl != vault_jenkins_token_ttl | int
+    or vault_role.token_max_ttl != vault_jenkins_token_max_ttl | int
+    or vault_role.token_bound_cidrs | default([], true) | map('regex_replace', '/32$', '') | list
+       != vault_jenkins_bound_cidrs | map('regex_replace', '/32$', '') | list
+    or vault_role.secret_id_bound_cidrs | default([], true) | map('regex_replace', '/32$', '') | list
+       != vault_jenkins_bound_cidrs | map('regex_replace', '/32$', '') | list
+    or vault_role.secret_id_ttl != 0
+    or vault_role.secret_id_num_uses != 0
+  changed_when: true
+  no_log: true
+  vars:
+    vault_role: "{{ vault_role_info.json.data | default({}) }}"
+
+# Fixed identifiers, generated once into root-only files (the Jenkins credential 'vault-approle' holds
+# the same two values).
+- name: Configure | Generate the AppRole role_id and secret_id once (values not shown)
+  ansible.builtin.set_fact:
+    vault_jenkins_role_id: "{{ lookup('ansible.builtin.password', vault_jenkins_role_id_file, length=36, chars=['ascii_lowercase', 'digits']) }}"
+    vault_jenkins_secret_id: "{{ lookup('ansible.builtin.password', vault_jenkins_secret_id_file, length=48, chars=['ascii_letters', 'digits']) }}"
+  no_log: true
+
+- name: Configure | Restrict the AppRole files
+  ansible.builtin.file:
+    path: "{{ item }}"
+    mode: "0600"
+  loop:
+    - "{{ vault_jenkins_role_id_file }}"
+    - "{{ vault_jenkins_secret_id_file }}"
+
+- name: Configure | Read the role_id
+  ansible.builtin.uri:
+    url: "{{ vault_addr }}/v1/auth/approle/role/{{ vault_jenkins_role }}/role-id"
+    headers: {X-Vault-Token: "{{ vault_root_token }}"}
+  register: vault_role_id_info
+  no_log: true
+
+- name: Configure | Set the role_id
+  ansible.builtin.uri:
+    url: "{{ vault_addr }}/v1/auth/approle/role/{{ vault_jenkins_role }}/role-id"
+    method: POST
+    headers: {X-Vault-Token: "{{ vault_root_token }}"}
+    body_format: json
+    body: {role_id: "{{ vault_jenkins_role_id }}"}
+    status_code: [204]
+  when: vault_role_id_info.json.data.role_id != vault_jenkins_role_id
+  changed_when: true
+  no_log: true
+
+- name: Configure | Look up the secret_id
+  ansible.builtin.uri:
+    url: "{{ vault_addr }}/v1/auth/approle/role/{{ vault_jenkins_role }}/secret-id/lookup"
+    method: POST
+    headers: {X-Vault-Token: "{{ vault_root_token }}"}
+    body_format: json
+    body: {secret_id: "{{ vault_jenkins_secret_id }}"}
+    status_code: [200, 204, 404]
+  register: vault_secret_id_info
+  no_log: true
+
+- name: Configure | Register the secret_id
+  ansible.builtin.uri:
+    url: "{{ vault_addr }}/v1/auth/approle/role/{{ vault_jenkins_role }}/custom-secret-id"
+    method: POST
+    headers: {X-Vault-Token: "{{ vault_root_token }}"}
+    body_format: json
+    body: {secret_id: "{{ vault_jenkins_secret_id }}"}
+    status_code: [200]
+  when: vault_secret_id_info.status != 200
+  changed_when: true
+  no_log: true
+
+- name: Configure | Report
+  ansible.builtin.debug:
+    msg:
+      - "KV v2 at {{ vault_kv_mount }}/, policy {{ vault_jenkins_policy }} (read: {{ vault_kv_mount }}/{{ vault_dockerhub_path }}, {{ vault_kv_mount }}/{{ vault_simulation_path }})"
+      - "AppRole {{ vault_jenkins_role }}: token TTL {{ vault_jenkins_token_ttl }}s (max {{ vault_jenkins_token_max_ttl }}s), bound to {{ vault_jenkins_bound_cidrs | join(', ') }}"
+      - "role_id and secret_id: {{ vault_jenkins_role_id_file }}, {{ vault_jenkins_secret_id_file }} (0600; values not shown)"

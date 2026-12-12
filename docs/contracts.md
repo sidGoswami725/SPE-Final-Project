@@ -532,8 +532,9 @@ approval). On failure or error nothing is promoted and the deployed champion sta
 - Multibranch PR builds with a required GitHub status check are a **deferred enhancement**; until then
   the promotion commit is reviewed before it is pushed to `main`, and the gate stage blocks deployment of
   a champion that does not pass.
-- **Credentials** are stored only in **Jenkins Credentials** and used through `withCredentials`, never
-  printed to logs:
+- **Credentials** are stored in **Jenkins Credentials** (used through `withCredentials`) or, with the
+  `SECRETS_FROM=vault` build parameter, in development-mode **HashiCorp Vault** (AppRole, read-only policy,
+  `docs/vault.md`), and are never printed to logs:
 
   | ID | Kind | Purpose |
   |---|---|---|
@@ -541,8 +542,8 @@ approval). On failure or error nothing is promoted and the deployed champion sta
   | `github-status-token` | Fine-grained GitHub token, this repository only: Commit statuses (write), Contents (read), Pull requests (read), Metadata (read) | Multibranch PR discovery and reporting the required status check |
 
   The GitHub token (needed only for the deferred multibranch PR builds) cannot push code or merge, so
-  promotion stays a reviewed change made by `ml/promote.py` (section 2). HashiCorp Vault
-  is a **deferred enhancement**, not cancelled: if it is added later, these credentials move into Vault
+  promotion stays a reviewed change made by `ml/promote.py` (section 2). The Docker Hub credentials and
+  `SIMULATION_SECRET` can also come from Vault (`secret/ipl/ci/dockerhub`, `secret/ipl/app/simulation`)
   without changing this workflow.
 - Deployment must never leave a broken release serving traffic: the rolling update keeps the previous
   pods until new ones are Ready, the backend reports not-ready if its model or data fail to load, and

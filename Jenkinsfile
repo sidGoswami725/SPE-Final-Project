@@ -7,14 +7,64 @@
 // Ansible virtualenv. Deployment, rollout verification, smoke tests and automatic rollback are done by
 // ansible/playbooks/deploy.yml (docs/kubernetes.md); this file does not repeat those checks.
 //
-// Credentials (Jenkins credential store only):
-//   dockerhub-credentials  Username with password  Docker Hub user + access token (read/write)
-//   ipl-simulation-secret  Secret text             SIMULATION_SECRET, the value the cluster already uses
+// Secrets, from the source chosen with the SECRETS_FROM build parameter (default: jenkins):
+//   jenkins  Jenkins credential store:
+//              dockerhub-credentials  Username with password  Docker Hub user + access token (read/write)
+//              ipl-simulation-secret  Secret text             SIMULATION_SECRET, the value the cluster already uses
+//   vault    HashiCorp Vault KV v2 (docs/vault.md) through the AppRole credential 'vault-approle'
+//            (policy jenkins-ci: read-only on exactly these two secrets):
+//              secret/ipl/ci/dockerhub    username, token     -> DOCKERHUB_USER, DOCKERHUB_TOKEN
+//              secret/ipl/app/simulation  SIMULATION_SECRET   -> SIMULATION_SECRET
+// Both bind the same environment variables, masked in the console log, so the shell steps are identical.
 //
 // Checkout: the controller runs on Windows and its Git tool is git.exe, so the default checkout is
 // skipped and the agent checks out with its own Linux git.
 //
 // Every shell step starts with a bash shebang (Jenkins would otherwise use /bin/sh, which is dash).
+
+// Docker Hub user and token for the body (DOCKERHUB_USER, DOCKERHUB_TOKEN).
+def withDockerHubSecrets(Closure body) {
+    if (secretsFromVault()) {
+        withVault(configuration: vaultConfiguration(),
+                  vaultSecrets: [[path: 'secret/ipl/ci/dockerhub', engineVersion: 2,
+                                  secretValues: [[envVar: 'DOCKERHUB_USER', vaultKey: 'username'],
+                                                 [envVar: 'DOCKERHUB_TOKEN', vaultKey: 'token']]]]) {
+            body()
+        }
+    } else {
+        withCredentials([usernamePassword(credentialsId: 'dockerhub-credentials',
+                                          usernameVariable: 'DOCKERHUB_USER',
+                                          passwordVariable: 'DOCKERHUB_TOKEN')]) {
+            body()
+        }
+    }
+}
+
+// SIMULATION_SECRET for the body.
+def withSimulationSecret(Closure body) {
+    if (secretsFromVault()) {
+        withVault(configuration: vaultConfiguration(),
+                  vaultSecrets: [[path: 'secret/ipl/app/simulation', engineVersion: 2,
+                                  secretValues: [[envVar: 'SIMULATION_SECRET', vaultKey: 'SIMULATION_SECRET']]]]) {
+            body()
+        }
+    } else {
+        withCredentials([string(credentialsId: 'ipl-simulation-secret', variable: 'SIMULATION_SECRET')]) {
+            body()
+        }
+    }
+}
+
+// Builds started by the GitHub webhook use the parameter's default (jenkins).
+def secretsFromVault() {
+    return (params.SECRETS_FROM ?: 'jenkins') == 'vault'
+}
+
+// The controller reads the secrets (Vault plugin), so VAULT_URL is the address on the Windows host: the
+// localhost-only port-forward (scripts/vault-port-forward.sh). The AppRole token is short-lived (20 min).
+def vaultConfiguration() {
+    return [vaultUrl: env.VAULT_URL, vaultCredentialId: 'vault-approle', engineVersion: 2, timeout: 30]
+}
 
 pipeline {
     agent { label 'wsl2 && docker && ansible && k8s' }
@@ -31,6 +81,11 @@ pipeline {
         githubPush()                  // GitHub push webhook
     }
 
+    parameters {
+        choice(name: 'SECRETS_FROM', choices: ['jenkins', 'vault'],
+               description: 'Where Docker Hub and SIMULATION_SECRET come from: jenkins = Jenkins credentials (default), vault = HashiCorp Vault via AppRole (docs/vault.md)')
+    }
+
     environment {
         REPO_URL         = 'https://github.com/sidGoswami725/SPE-Final-Project.git'
         BRANCH           = 'main'
@@ -39,6 +94,7 @@ pipeline {
         K8S_CONTEXT      = 'docker-desktop'
         K8S_NAMESPACE    = 'ipl'
         CI_DIR           = '.ci'      // reports and build records; ignored by Git (.gitignore)
+        VAULT_URL        = 'http://127.0.0.1:8200'   // used only with SECRETS_FROM=vault
     }
 
     stages {
@@ -139,9 +195,7 @@ pipeline {
 
         stage('Publish to Docker Hub') {
             steps {
-                withCredentials([usernamePassword(credentialsId: 'dockerhub-credentials',
-                                                  usernameVariable: 'DOCKERHUB_USER',
-                                                  passwordVariable: 'DOCKERHUB_TOKEN')]) {
+                script { withDockerHubSecrets {
                     // No command tracing here. The token goes to docker login on stdin (printf is a shell
                     // builtin, so it never appears in a process argument list). The login is stored in a
                     // per-build Docker config, deleted in post.
@@ -183,13 +237,13 @@ pipeline {
                             echo "docker.io/$image@$digest" | tee -a "$CI_DIR/image-digests.txt"
                         done
                     '''
-                }
+                } }
             }
         }
 
         stage('Deploy to Kubernetes') {
             steps {
-                withCredentials([string(credentialsId: 'ipl-simulation-secret', variable: 'SIMULATION_SECRET')]) {
+                script { withSimulationSecret {
                     // Jenkins never rotates the secret: the credential must hash to the value the running
                     // backend uses (annotation written by Ansible). Only "matches"/"differs" is printed.
                     // deploy.yml reads SIMULATION_SECRET from the environment, checks both images on
@@ -203,9 +257,9 @@ pipeline {
                         if [ -z "$deployed" ]; then
                             echo "No running backend with a recorded secret hash: secret check skipped (first deployment)"
                         elif [ "$deployed" = "$candidate" ]; then
-                            echo "ipl-simulation-secret matches the secret the running backend uses"
+                            echo "SIMULATION_SECRET (from ${SECRETS_FROM:-jenkins}) matches the secret the running backend uses"
                         else
-                            echo "ERROR: ipl-simulation-secret differs from the secret the running backend uses. Jenkins does not rotate it; correct the credential (docs/jenkins.md)." >&2
+                            echo "ERROR: SIMULATION_SECRET (from ${SECRETS_FROM:-jenkins}) differs from the secret the running backend uses. Jenkins does not rotate it; correct the credential or the Vault secret (docs/jenkins.md, docs/vault.md)." >&2
                             exit 1
                         fi
                         expected_model=$(python3 -c 'import json; print(json.load(open("models/champion.json"))["version"])')
@@ -213,7 +267,7 @@ pipeline {
                         export ANSIBLE_CONFIG="$WORKSPACE/ansible/ansible.cfg"
                         "$ANSIBLE_PLAYBOOK" ansible/playbooks/deploy.yml -e app_image_tag="$IMAGE_TAG" -e app_build_number="$BUILD_NUMBER" -e image_source=registry -e smoke_expected_model_version="$expected_model"
                     '''
-                }
+                } }
             }
         }
     }

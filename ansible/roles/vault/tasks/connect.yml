@@ -1,0 +1,44 @@
+---
+# Wait until Vault answers on vault_addr (scripts/vault-port-forward.sh must be running) and load the root
+# token from its root-only file. The token is used only by Ansible on this machine; Jenkins never gets it.
+
+- name: Connect | Wait for Vault at {{ vault_addr }}
+  ansible.builtin.uri:
+    url: "{{ vault_addr }}/v1/sys/health"
+    status_code: [200]
+  register: vault_health
+  until: vault_health.status == 200
+  retries: 20
+  delay: 3
+  failed_when: false
+
+- name: Connect | Require a reachable, unsealed Vault
+  ansible.builtin.assert:
+    that:
+      - vault_health.status == 200
+      - vault_health.json.initialized | default(false)
+      - not (vault_health.json.sealed | default(true))
+    fail_msg: >-
+      VAULT FAILED: no unsealed Vault at {{ vault_addr }} (HTTP {{ vault_health.status }}). Check the pod
+      (kubectl -n {{ vault_namespace }} get pods) and start the localhost-only port-forward:
+      bash scripts/vault-port-forward.sh (docs/vault.md).
+    success_msg: "Vault {{ vault_health.json.version | default('?') }} at {{ vault_addr }}: initialized, unsealed"
+    quiet: true
+
+- name: Connect | Inspect the root token file
+  ansible.builtin.stat:
+    path: "{{ vault_root_token_file }}"
+  register: vault_root_token_stat
+
+- name: Connect | Require a private root token file
+  ansible.builtin.assert:
+    that:
+      - vault_root_token_stat.stat.exists
+      - vault_root_token_stat.stat.mode in ['0600', '0400']
+    fail_msg: "VAULT FAILED: {{ vault_root_token_file }} is missing or not mode 0600; run the 'deploy' tag first."
+    quiet: true
+
+- name: Connect | Load the root token
+  ansible.builtin.set_fact:
+    vault_root_token: "{{ lookup('ansible.builtin.file', vault_root_token_file) }}"
+  no_log: true

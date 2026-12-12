@@ -1,0 +1,22 @@
+# Vault API inside the cluster only. Deliberately ClusterIP, not LoadBalancer: Docker Desktop publishes
+# LoadBalancer/NodePort Services on every host interface (0.0.0.0 / ::), which on this machine is reachable
+# from the LAN. The Windows Jenkins controller and Ansible reach Vault through scripts/vault-port-forward.sh,
+# which listens on 127.0.0.1:{{ vault_port }} only (docs/vault.md, "Network exposure").
+apiVersion: v1
+kind: Service
+metadata:
+  name: vault
+  namespace: {{ vault_namespace }}
+  labels:
+    app.kubernetes.io/name: vault
+    app.kubernetes.io/part-of: ipl-win-predictor
+    app.kubernetes.io/managed-by: ansible
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: vault
+  ports:
+    - name: http
+      port: {{ vault_port }}
+      targetPort: http
+      protocol: TCP
