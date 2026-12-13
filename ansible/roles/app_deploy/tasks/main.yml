@@ -1,5 +1,6 @@
 ---
-# Renders one component's manifest templates for one image tag and applies them (Service, then Deployment).
+# Renders one component's manifest templates for one image tag and applies them (Service, then Deployment,
+# then the component's extra_manifests, e.g. the backend HorizontalPodAutoscaler).
 # Idempotent: re-running with the same inputs changes nothing. Waiting for the rollout is rollout_verify's job.
 
 - name: "App {{ app_component }} | Require the component and an explicit commit-SHA image tag"
@@ -26,7 +27,7 @@
     definition: "{{ lookup('ansible.builtin.template', k8s_manifest_dir ~ '/' ~ app_component ~ '/' ~ item) }}"
     kubeconfig: "{{ k8s_kubeconfig }}"
     context: "{{ k8s_context }}"
-  loop: "{{ app_manifests }}"
+  loop: "{{ app_manifests + ipl_components[app_component].extra_manifests | default([]) }}"
   register: app_apply
 
 - name: "App {{ app_component }} | Report"
