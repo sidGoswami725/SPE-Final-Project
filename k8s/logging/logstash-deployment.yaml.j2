@@ -1,0 +1,145 @@
+# Logstash {{ elk_version }} (docs/logging.md): receives log lines from the collector over TLS, keeps only the
+# allow-listed fields of namespace {{ elk_source_namespace }}, and appends them to the data stream
+# {{ elk_data_stream }} as the least-privilege user {{ elk_logstash_writer_user }} (HTTPS, certificate verified
+# against the Elasticsearch CA; only ca.crt is mounted).
+# Sized for this PC: JVM heap {{ elk_logstash_heap }}, {{ elk_logstash_pipeline_workers }} worker, in-memory queue (the default).
+# Its HTTP API listens on 127.0.0.1 inside the pod only. One replica, Recreate: never two JVMs at once.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: logstash
+  namespace: {{ elk_namespace }}
+  labels:
+    app.kubernetes.io/name: logstash
+    app.kubernetes.io/component: logging
+    app.kubernetes.io/part-of: ipl-win-predictor
+    app.kubernetes.io/managed-by: ansible
+    app.kubernetes.io/version: "{{ elk_version }}"
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: logstash
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: logstash
+        app.kubernetes.io/component: logging
+        app.kubernetes.io/part-of: ipl-win-predictor
+      annotations:
+        # A changed pipeline restarts the pod.
+        checksum/pipeline: "{{ (lookup('ansible.builtin.template', elk_manifest_dir ~ '/logstash/pipeline.conf.j2', convert_data=False) ~ lookup('ansible.builtin.file', elk_manifest_dir ~ '/logstash/sanitize.rb')) | hash('sha256') }}"
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: {{ elk_run_as_user }}        # the image's logstash user
+        runAsGroup: 0
+        fsGroup: {{ elk_run_as_user }}
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: logstash
+          image: {{ elk_logstash_image }}
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: LS_JAVA_OPTS
+              value: "-Xms{{ elk_logstash_heap }} -Xmx{{ elk_logstash_heap }}"
+            - name: PIPELINE_WORKERS
+              value: "{{ elk_logstash_pipeline_workers }}"
+            - name: PIPELINE_BATCH_SIZE
+              value: "{{ elk_logstash_batch_size }}"
+            - name: API_HTTP_HOST
+              value: 127.0.0.1
+            - name: LOG_LEVEL
+              value: warn
+            - name: LOGSTASH_WRITER_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ elk_logstash_credentials_secret }}
+                  key: password
+          ports:
+            - name: beats
+              containerPort: {{ elk_logstash_beats_port }}
+              protocol: TCP
+          # The Beats port opens once the pipeline has started (the API port is pod-local).
+          startupProbe:
+            tcpSocket:
+              port: beats
+            periodSeconds: {{ elk_logstash_startup_period_seconds }}
+            failureThreshold: {{ elk_logstash_startup_failure_threshold }}
+          readinessProbe:
+            tcpSocket:
+              port: beats
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            tcpSocket:
+              port: beats
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            requests:
+              cpu: {{ elk_logstash_cpu_request }}
+              memory: {{ elk_logstash_memory_request }}
+            limits:
+              cpu: "{{ elk_logstash_cpu_limit }}"
+              memory: {{ elk_logstash_memory_limit }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: pipeline
+              mountPath: /usr/share/logstash/pipeline
+              readOnly: true
+            - name: scripts
+              mountPath: /usr/share/logstash/scripts
+              readOnly: true
+            - name: beats-tls
+              mountPath: /usr/share/logstash/config/beats-tls
+              readOnly: true
+            - name: es-ca
+              mountPath: /usr/share/logstash/config/es-ca
+              readOnly: true
+            - name: data
+              mountPath: /usr/share/logstash/data
+      volumes:
+        # Two volumes from one ConfigMap: the pipeline directory must contain only pipeline files.
+        - name: pipeline
+          configMap:
+            name: logstash
+            items:
+              - key: logstash.conf
+                path: logstash.conf
+        - name: scripts
+          configMap:
+            name: logstash
+            items:
+              - key: sanitize.rb
+                path: sanitize.rb
+        - name: beats-tls
+          secret:
+            secretName: {{ elk_logstash_tls_secret }}
+            items:
+              - key: tls.crt
+                path: tls.crt
+              - key: tls.key
+                path: tls.key
+            defaultMode: 0440
+        - name: es-ca
+          secret:
+            secretName: {{ elk_tls_secret }}
+            items:
+              - key: ca.crt
+                path: ca.crt
+            defaultMode: 0444
+        - name: data
+          emptyDir:
+            sizeLimit: 256Mi

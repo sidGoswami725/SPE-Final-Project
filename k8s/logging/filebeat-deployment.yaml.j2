@@ -1,0 +1,120 @@
+# Filebeat {{ elk_version }}: the log collector (docs/logging.md, "Collector isolation"). Reads the container logs
+# of namespace {{ elk_source_namespace }} through the Kubernetes API (CEL input) and sends them to Logstash.
+#   - No host access at all: no hostPath, no host network or PID, no Docker socket. Vault's log files are not
+#     in this pod; the API server refuses its requests for any namespace other than {{ elk_source_namespace }}.
+#   - Its only credential: a projected token of service account {{ elk_filebeat_service_account }}, valid
+#     {{ elk_filebeat_token_ttl_seconds }} s and replaced by the kubelet before it expires. No fsGroup, so the kubelet
+#     gives the token file to runAsUser with mode 0600, as Filebeat's auth.file requires.
+#   - Pod Security "restricted": non-root, no privilege escalation, no capabilities, read-only root filesystem.
+# One replica, Recreate: one poller at a time. No probes: Filebeat exits on a fatal error and is restarted;
+# it has no listening port (its HTTP endpoint is off).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: filebeat
+  namespace: {{ elk_namespace }}
+  labels:
+    app.kubernetes.io/name: filebeat
+    app.kubernetes.io/component: logging
+    app.kubernetes.io/part-of: ipl-win-predictor
+    app.kubernetes.io/managed-by: ansible
+    app.kubernetes.io/version: "{{ elk_version }}"
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: filebeat
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: filebeat
+        app.kubernetes.io/component: logging
+        app.kubernetes.io/part-of: ipl-win-predictor
+      annotations:
+        # A changed configuration restarts the pod.
+        checksum/config: "{{ lookup('ansible.builtin.template', elk_manifest_dir ~ '/filebeat/filebeat.yml.j2', convert_data=False) | hash('sha256') }}"
+    spec:
+      serviceAccountName: {{ elk_filebeat_service_account }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: {{ elk_run_as_user }}        # the image's filebeat user
+        runAsGroup: {{ elk_run_as_user }}
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: filebeat
+          image: {{ elk_filebeat_image }}
+          imagePullPolicy: IfNotPresent
+          args: ["--environment", "container", "-e", "-c", "/etc/filebeat/filebeat.yml",
+                 "--path.data", "/usr/share/filebeat/data", "--path.logs", "/usr/share/filebeat/logs"]
+          resources:
+            requests:
+              cpu: {{ elk_filebeat_cpu_request }}
+              memory: {{ elk_filebeat_memory_request }}
+            limits:
+              cpu: "{{ elk_filebeat_cpu_limit }}"
+              memory: {{ elk_filebeat_memory_limit }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/filebeat
+              readOnly: true
+            - name: api-access
+              mountPath: {{ elk_filebeat_api_dir }}
+              readOnly: true
+            - name: logstash-ca
+              mountPath: /etc/filebeat-logstash-ca
+              readOnly: true
+            - name: data
+              mountPath: /usr/share/filebeat/data
+            - name: logs
+              mountPath: /usr/share/filebeat/logs
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: config
+          configMap:
+            name: filebeat
+            defaultMode: 0444
+        # The Kubernetes API credential: a short-lived token of this pod's own service account plus the
+        # cluster CA (public). Nothing else. The kubelet makes only the token file owned by runAsUser (0600);
+        # ca.crt stays owned by root, so it needs its own readable mode (it is the public cluster CA).
+        - name: api-access
+          projected:
+            defaultMode: 0600
+            sources:
+              - serviceAccountToken:
+                  path: token
+                  expirationSeconds: {{ elk_filebeat_token_ttl_seconds }}
+              - configMap:
+                  name: kube-root-ca.crt
+                  items:
+                    - key: ca.crt
+                      path: ca.crt
+                      mode: 0444
+        # Only the Logstash Beats CA certificate (public), not the Logstash key.
+        - name: logstash-ca
+          secret:
+            secretName: {{ elk_logstash_tls_secret }}
+            items:
+              - key: ca.crt
+                path: ca.crt
+            defaultMode: 0444
+        - name: data
+          emptyDir:
+            sizeLimit: 64Mi
+        - name: logs
+          emptyDir:
+            sizeLimit: 16Mi
+        - name: tmp
+          emptyDir:
+            sizeLimit: 16Mi

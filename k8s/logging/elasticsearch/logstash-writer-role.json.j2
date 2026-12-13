@@ -1,0 +1,13 @@
+{
+  "cluster": ["monitor"],
+  "indices": [
+    {
+      "names": ["{{ elk_data_stream }}"],
+      "privileges": ["create_doc", "auto_configure"]
+    }
+  ],
+  "metadata": {
+    "description": "Logstash: append documents to the {{ elk_data_stream }} data stream only; no read, update or delete",
+    "managed_by": "ansible"
+  }
+}

@@ -1,0 +1,21 @@
+# Logstash Beats input (docs/logging.md). ClusterIP only: reachable from inside the cluster, never from the LAN.
+# TLS with the CA in the Secret {{ elk_logstash_tls_secret }}.
+apiVersion: v1
+kind: Service
+metadata:
+  name: logstash
+  namespace: {{ elk_namespace }}
+  labels:
+    app.kubernetes.io/name: logstash
+    app.kubernetes.io/component: logging
+    app.kubernetes.io/part-of: ipl-win-predictor
+    app.kubernetes.io/managed-by: ansible
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: logstash
+  ports:
+    - name: beats
+      port: {{ elk_logstash_beats_port }}
+      targetPort: beats
+      protocol: TCP

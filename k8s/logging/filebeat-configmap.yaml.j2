@@ -1,0 +1,14 @@
+# Filebeat configuration and its CEL program (docs/logging.md). No secrets.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: filebeat
+  namespace: {{ elk_namespace }}
+  labels:
+    app.kubernetes.io/name: filebeat
+    app.kubernetes.io/component: logging
+    app.kubernetes.io/part-of: ipl-win-predictor
+    app.kubernetes.io/managed-by: ansible
+data:
+  filebeat.yml: |
+{{ lookup('ansible.builtin.template', elk_manifest_dir ~ '/filebeat/filebeat.yml.j2', convert_data=False) | indent(4, first=True) }}

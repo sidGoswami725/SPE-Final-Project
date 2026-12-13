@@ -1,0 +1,21 @@
+# Read-only access for the Filebeat collector, in namespace {{ elk_source_namespace }} ONLY (a Role, not a
+# ClusterRole): list/get pods (to find the containers) and get pods/log (to read their output). No watch, no
+# Secrets, ConfigMaps, exec, attach or port-forward, no write verbs. Requests for any other namespace (vault
+# included) are refused by the API server. Owned by the logging stack (labels), removed with it.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ elk_filebeat_role }}
+  namespace: {{ elk_source_namespace }}
+  labels:
+    app.kubernetes.io/name: filebeat
+    app.kubernetes.io/component: logging
+    app.kubernetes.io/part-of: ipl-win-predictor
+    app.kubernetes.io/managed-by: ansible
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]

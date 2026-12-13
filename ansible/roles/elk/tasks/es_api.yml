@@ -1,0 +1,56 @@
+---
+# One Elasticsearch API request (include_tasks in a loop, loop_var elk_req):
+#   elk_req: {name, method, path, body (optional, dict or list), as: elastic | writer (default elastic),
+#             expect: [HTTP codes] (default [200]),
+#             add_writer_password: true (optional: adds "password" to the body only when stdin is written,
+#             so the value is never part of a loop item, which Ansible may print)}
+# Callers set loop_control.label to elk_req.name.
+# The request runs with curl inside the Elasticsearch pod. Credentials AND body travel on curl's stdin as a
+# curl config file (-K -): never on a command line, in a process list or in a log; the task output is hidden.
+# The body is JSON text quoted for the config file by a second to_json (ASCII escapes are not needed:
+# ensure_ascii=False keeps non-ASCII characters as they are). Results accumulate in elk_es[name] =
+# {status, body}; response bodies carry no secrets and may be shown.
+# elk_es_api_prefix / elk_es_api_base exist so the static test can aim the same task at a local echo server.
+
+- name: "ES API | {{ elk_req.name }}"
+  ansible.builtin.command:
+    argv: "{{ (elk_es_api_prefix | default(['kubectl', '--context', k8s_context, '-n', elk_namespace, 'exec', '-i',
+                                             'elasticsearch-0', '-c', 'elasticsearch', '--']))
+              + ['curl', '-sS', '-K', '-', '--cacert', '/usr/share/elasticsearch/config/certs/ca.crt',
+                 '-w', '\\n%{http_code}', '-H', 'Content-Type: application/json', '-X', elk_req.method,
+                 (elk_es_api_base | default('https://127.0.0.1:' ~ elk_es_port)) ~ '/' ~ elk_req.path] }}"
+    stdin: |
+      {% if elk_req.as | default('elastic') == 'writer' %}
+      user = "{{ elk_logstash_writer_user }}:{{ elk_logstash_writer_password }}"
+      {% else %}
+      user = "elastic:{{ elk_elastic_password }}"
+      {% endif %}
+      {% if elk_req.body is defined %}
+      {% set elk_req_body = (elk_req.body | combine({'password': elk_logstash_writer_password})) if elk_req.add_writer_password | default(false) else elk_req.body %}
+      data = {{ elk_req_body | to_json(ensure_ascii=False) | to_json(ensure_ascii=False) }}
+      {% endif %}
+  register: elk_es_raw
+  changed_when: false
+  failed_when: false        # judged below, so that a failure shows its reason (this output is hidden)
+  no_log: true
+
+- name: "ES API | {{ elk_req.name }} (result)"
+  ansible.builtin.set_fact:
+    elk_es: "{{ elk_es | default({}) | combine({elk_req.name: {'status': elk_es_status, 'body': elk_es_body}}) }}"
+  # The body is cut and parsed in one expression: Ansible would turn an intermediate JSON-looking string
+  # variable into data before from_json sees it. (Double-quoted YAML on purpose: the escapes differ in a
+  # folded block.)
+  vars:
+    elk_es_out: "{{ elk_es_raw.stdout | default('') }}"
+    elk_es_status: "{{ elk_es_out.split('\n')[-1] | trim if elk_es_raw.rc == 0 else '000' }}"
+    elk_es_body: "{{ (elk_es_out[:elk_es_out.rfind('\n')] | from_json) if ('\n' in elk_es_out and elk_es_out[:elk_es_out.rfind('\n')] is match('^\\s*[\\[{]')) else (elk_es_out[:elk_es_out.rfind('\n')] if '\n' in elk_es_out else '') }}"
+
+- name: "ES API | {{ elk_req.name }} (HTTP status)"
+  ansible.builtin.assert:
+    that:
+      - elk_es[elk_req.name].status | int in elk_req.expect | default([200])
+    fail_msg: >-
+      {{ elk_req.method }} /{{ elk_req.path }} returned HTTP {{ elk_es[elk_req.name].status }} (expected
+      {{ elk_req.expect | default([200]) }}): {{ (elk_es[elk_req.name].body | string) | truncate(400) }}
+      {{ elk_es_raw.stderr | default('') | truncate(200) }}
+    success_msg: "{{ elk_req.method }} /{{ elk_req.path }}: HTTP {{ elk_es[elk_req.name].status }}"

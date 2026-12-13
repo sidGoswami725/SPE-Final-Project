@@ -1,0 +1,21 @@
+# Kibana Service (docs/logging.md). ClusterIP only; open it on this PC with scripts/logging-port-forward.sh
+# (http://127.0.0.1:{{ elk_kibana_port }}). Never a LoadBalancer.
+apiVersion: v1
+kind: Service
+metadata:
+  name: kibana
+  namespace: {{ elk_namespace }}
+  labels:
+    app.kubernetes.io/name: kibana
+    app.kubernetes.io/component: logging
+    app.kubernetes.io/part-of: ipl-win-predictor
+    app.kubernetes.io/managed-by: ansible
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: kibana
+  ports:
+    - name: http
+      port: {{ elk_kibana_port }}
+      targetPort: http
+      protocol: TCP

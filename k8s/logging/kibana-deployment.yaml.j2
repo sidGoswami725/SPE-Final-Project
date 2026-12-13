@@ -1,0 +1,144 @@
+# Kibana {{ elk_version }} (docs/logging.md). Connects to Elasticsearch over HTTPS as the built-in
+# `kibana_system` user (password from the Secret {{ elk_credentials_secret }}, set in Elasticsearch by the
+# Ansible configure step) and verifies the server certificate against the private CA (ca.crt only; the
+# Elasticsearch private key is not mounted here). Users sign in as `elastic` through the localhost-only
+# port-forward. Encryption keys for saved objects, sessions and reports come from {{ elk_kibana_keys_secret }},
+# so sessions and encrypted objects survive restarts.
+# One replica, Recreate: two Kibana versions must not run saved-object migrations at the same time.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kibana
+  namespace: {{ elk_namespace }}
+  labels:
+    app.kubernetes.io/name: kibana
+    app.kubernetes.io/component: logging
+    app.kubernetes.io/part-of: ipl-win-predictor
+    app.kubernetes.io/managed-by: ansible
+    app.kubernetes.io/version: "{{ elk_version }}"
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: kibana
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: kibana
+        app.kubernetes.io/component: logging
+        app.kubernetes.io/part-of: ipl-win-predictor
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: {{ elk_run_as_user }}        # the image's kibana user
+        runAsGroup: 0
+        fsGroup: {{ elk_run_as_user }}
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: kibana
+          image: {{ elk_kibana_image }}
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: SERVER_HOST
+              value: 0.0.0.0
+            - name: SERVER_NAME
+              value: kibana
+            - name: SERVER_PUBLICBASEURL
+              value: "http://127.0.0.1:{{ elk_kibana_port }}"
+            - name: ELASTICSEARCH_HOSTS
+              value: '["https://elasticsearch.{{ elk_namespace }}.svc:{{ elk_es_port }}"]'
+            - name: ELASTICSEARCH_USERNAME
+              value: kibana_system
+            - name: ELASTICSEARCH_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ elk_credentials_secret }}
+                  key: kibana-system-password
+            - name: ELASTICSEARCH_SSL_CERTIFICATEAUTHORITIES
+              value: '["/usr/share/kibana/config/certs/ca.crt"]'
+            - name: ELASTICSEARCH_SSL_VERIFICATIONMODE
+              value: full
+            - name: XPACK_SECURITY_ENCRYPTIONKEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ elk_kibana_keys_secret }}
+                  key: security
+            - name: XPACK_ENCRYPTEDSAVEDOBJECTS_ENCRYPTIONKEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ elk_kibana_keys_secret }}
+                  key: saved-objects
+            - name: XPACK_REPORTING_ENCRYPTIONKEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ elk_kibana_keys_secret }}
+                  key: reporting
+            # No outbound calls from a local development Kibana.
+            - name: TELEMETRY_OPTIN
+              value: "false"
+            - name: TELEMETRY_ALLOWCHANGINGOPTINSTATUS
+              value: "false"
+            - name: NEWSFEED_ENABLED
+              value: "false"
+            - name: NODE_OPTIONS
+              value: "--max-old-space-size={{ elk_kibana_node_heap_mb }}"
+          ports:
+            - name: http
+              containerPort: {{ elk_kibana_port }}
+              protocol: TCP
+          # /login answers 200 once Kibana is up and connected to Elasticsearch (503 before); it needs no
+          # credentials. The first start runs saved-object migrations, hence the generous startup budget
+          # (period x failures); liveness is a plain TCP check, so a slow but working Kibana is not restarted.
+          startupProbe:
+            httpGet:
+              path: /login
+              port: http
+            periodSeconds: {{ elk_kibana_startup_period_seconds }}
+            timeoutSeconds: 5
+            failureThreshold: {{ elk_kibana_startup_failure_threshold }}
+          readinessProbe:
+            httpGet:
+              path: /login
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            requests:
+              cpu: {{ elk_kibana_cpu_request }}
+              memory: {{ elk_kibana_memory_request }}
+            limits:
+              cpu: "{{ elk_kibana_cpu_limit }}"
+              memory: {{ elk_kibana_memory_limit }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tls-ca
+              mountPath: /usr/share/kibana/config/certs
+              readOnly: true
+            - name: data
+              mountPath: /usr/share/kibana/data
+      volumes:
+        - name: tls-ca
+          secret:
+            secretName: {{ elk_tls_secret }}
+            items:
+              - key: ca.crt
+                path: ca.crt
+            defaultMode: 0444
+        - name: data
+          emptyDir:
+            sizeLimit: 64Mi

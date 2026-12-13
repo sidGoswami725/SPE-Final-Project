@@ -1,0 +1,17 @@
+# Logstash pipeline and its allow-list script (docs/logging.md). No secrets: the writer password is an
+# environment variable from the Secret {{ elk_logstash_credentials_secret }}.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: logstash
+  namespace: {{ elk_namespace }}
+  labels:
+    app.kubernetes.io/name: logstash
+    app.kubernetes.io/component: logging
+    app.kubernetes.io/part-of: ipl-win-predictor
+    app.kubernetes.io/managed-by: ansible
+data:
+  logstash.conf: |
+{{ lookup('ansible.builtin.template', elk_manifest_dir ~ '/logstash/pipeline.conf.j2', convert_data=False) | indent(4, first=True) }}
+  sanitize.rb: |
+{{ lookup('ansible.builtin.file', elk_manifest_dir ~ '/logstash/sanitize.rb') | indent(4, first=True) }}

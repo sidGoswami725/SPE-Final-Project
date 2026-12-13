@@ -1,0 +1,87 @@
+---
+# Stage 4: import the Kibana dashboard (k8s/logging/kibana/ipl-dashboard.yml): one data view and six
+# visualizations on the data stream. Needs stage 2; shows data once the backend's structured logs are
+# collected. Overwrites the same objects by id (idempotent); touches no other saved object.
+# The import file (no secrets) is copied into the Elasticsearch pod's /tmp, posted to Kibana with curl
+# (credentials on stdin, as everywhere in this role), and removed again.
+
+- name: Dashboard | Check the Kubernetes Python client
+  ansible.builtin.import_role:
+    name: k8s_preflight
+    tasks_from: python_client
+
+- name: Dashboard | Check the Kubernetes context
+  ansible.builtin.import_role:
+    name: k8s_preflight
+    tasks_from: context
+
+- name: Dashboard | Load the credentials
+  ansible.builtin.import_tasks: credentials.yml
+
+- name: Dashboard | Kibana must be Available
+  kubernetes.core.k8s_info:
+    kind: Deployment
+    namespace: "{{ elk_namespace }}"
+    name: kibana
+    kubeconfig: "{{ k8s_kubeconfig }}"
+    context: "{{ k8s_context }}"
+    wait: true
+    wait_condition:
+      type: Available
+      status: "True"
+    wait_timeout: 120
+
+- name: Dashboard | Build the import file
+  ansible.builtin.set_fact:
+    elk_dashboard_ndjson: "{{ lookup('ansible.builtin.template', elk_dashboard_template, convert_data=False) }}"
+
+- name: Dashboard | Import into Kibana
+  block:
+    - name: Dashboard | Copy the import file into the Elasticsearch pod
+      ansible.builtin.command:
+        argv: [kubectl, --context, "{{ k8s_context }}", -n, "{{ elk_namespace }}", exec, -i, elasticsearch-0,
+               -c, elasticsearch, --, sh, -c, "umask 077 && cat > /tmp/ipl-dashboard.ndjson"]
+        stdin: "{{ elk_dashboard_ndjson }}"
+      changed_when: false
+
+    - name: Dashboard | Import (overwrite by id; credentials on stdin)
+      ansible.builtin.command:
+        argv: [kubectl, --context, "{{ k8s_context }}", -n, "{{ elk_namespace }}", exec, -i, elasticsearch-0,
+               -c, elasticsearch, --,
+               curl, -sS, -K, -, -w, "\\n%{http_code}", -H, "kbn-xsrf: true",
+               -F, "file=@/tmp/ipl-dashboard.ndjson",
+               "http://kibana.{{ elk_namespace }}.svc:{{ elk_kibana_port }}/api/saved_objects/_import?overwrite=true"]
+        stdin: |
+          user = "elastic:{{ elk_elastic_password }}"
+      register: elk_dashboard_import
+      changed_when: false
+      failed_when: false        # judged below (this output is hidden)
+      no_log: true
+  always:
+    - name: Dashboard | Remove the import file from the pod
+      ansible.builtin.command:
+        argv: [kubectl, --context, "{{ k8s_context }}", -n, "{{ elk_namespace }}", exec, elasticsearch-0,
+               -c, elasticsearch, --, rm, -f, /tmp/ipl-dashboard.ndjson]
+      changed_when: false
+      failed_when: false
+
+- name: Dashboard | Result
+  ansible.builtin.set_fact:
+    elk_import_status: "{{ elk_dashboard_import.stdout.split('\n')[-1] | trim if elk_dashboard_import.rc == 0 else '000' }}"
+    elk_import_body: "{{ (elk_dashboard_import.stdout[:elk_dashboard_import.stdout.rfind('\n')] | from_json) if (elk_dashboard_import.rc == 0 and '\n' in elk_dashboard_import.stdout and elk_dashboard_import.stdout is match('^\\s*\\{')) else {} }}"
+    elk_import_expected: "{{ elk_dashboard_ndjson.splitlines() | select | list | length }}"
+
+- name: Dashboard | Require a complete import
+  ansible.builtin.assert:
+    that:
+      - elk_import_status == '200'
+      - elk_import_body.success | default(false)
+      - elk_import_body.successCount | default(0) | int == elk_import_expected | int
+    fail_msg: >-
+      DASHBOARD IMPORT FAILED: HTTP {{ elk_import_status }}, success={{ elk_import_body.success | default('?') }},
+      {{ elk_import_body.successCount | default('?') }}/{{ elk_import_expected }} objects;
+      errors: {{ (elk_import_body.errors | default([]) | to_json) | truncate(600) }}
+      {{ elk_dashboard_import.stderr | default('') | truncate(200) }}
+    success_msg: >-
+      Imported {{ elk_import_body.successCount }}/{{ elk_import_expected }} objects. Open
+      http://127.0.0.1:{{ elk_kibana_port }}/app/dashboards#/view/{{ elk_dashboard_id }} (port-forward running).
