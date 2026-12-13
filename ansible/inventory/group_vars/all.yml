@@ -53,11 +53,14 @@ ipl_components:
   backend:
     name: ipl-backend
     image_repository: "{{ backend_image_repository }}"
+    # applied by app_deploy after the common manifests
+    extra_manifests: "{{ ['hpa.yaml.j2'] if backend_hpa_enabled | bool else [] }}"
   frontend:
     name: ipl-frontend
     image_repository: "{{ frontend_image_repository }}"
 
 # Backend: FastAPI. Internal only (ClusterIP); the frontend proxies to it.
+# Fixed replica count, used only when backend_hpa_enabled is false.
 backend_replicas: 2
 backend_container_port: 8000
 backend_service_port: 8000
@@ -68,6 +71,15 @@ backend_cpu_limit: "1"
 backend_memory_request: 320Mi
 backend_memory_limit: 512Mi
 backend_progress_deadline_seconds: 120
+# Horizontal Pod Autoscaler (k8s/backend/hpa.yaml.j2, docs/kubernetes.md "Autoscaling"). The target is a
+# percentage of backend_cpu_request: 50% of 250m = 125m average CPU per pod. Each pod runs one Uvicorn
+# worker, so it can use about one core (backend_cpu_limit). While enabled, the Deployment has no replicas
+# field and the HPA sets the count. Setting this to false restores backend_replicas on the next deploy
+# (the HPA object itself is then left in place: delete it with kubectl -n ipl delete hpa ipl-backend).
+backend_hpa_enabled: true
+backend_hpa_min_replicas: 1
+backend_hpa_max_replicas: 5
+backend_hpa_cpu_target_percent: 50
 # Readiness path; overridable on its own for the rollback test (-e backend_readiness_path=/does-not-exist).
 backend_readiness_path: /health
 # Leave undefined to use the checksum pinned in the image. Defining it overrides SIMULATED_LIVE_DATASET_SHA256

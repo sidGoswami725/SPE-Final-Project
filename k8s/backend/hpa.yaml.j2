@@ -1,0 +1,33 @@
+# HorizontalPodAutoscaler for the backend (docs/kubernetes.md, "Autoscaling"). Rendered and applied by the
+# Ansible app_deploy role after the Deployment, when backend_hpa_enabled is true.
+#
+# Keeps the average CPU usage of the ipl-backend pods near {{ backend_hpa_cpu_target_percent }}% of their CPU request
+# ({{ backend_cpu_request }} per pod), with {{ backend_hpa_min_replicas }} to {{ backend_hpa_max_replicas }} replicas. CPU usage comes from Metrics Server (metrics.k8s.io).
+# Scaling behaviour is the Kubernetes default: scale up as soon as the metric is above target, scale down
+# only after the recommendation has stayed lower for 5 minutes (stabilization window).
+# While the HPA is enabled the Deployment manifest has no replicas field, so a deploy never resets the
+# replica count the HPA has chosen.
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ ipl_components.backend.name }}
+  namespace: {{ k8s_namespace }}
+  labels:
+    app.kubernetes.io/name: {{ ipl_components.backend.name }}
+    app.kubernetes.io/component: backend
+    app.kubernetes.io/part-of: ipl-win-predictor
+    app.kubernetes.io/managed-by: ansible
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ ipl_components.backend.name }}
+  minReplicas: {{ backend_hpa_min_replicas }}
+  maxReplicas: {{ backend_hpa_max_replicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ backend_hpa_cpu_target_percent }}

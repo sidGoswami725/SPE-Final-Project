@@ -21,7 +21,11 @@ metadata:
     # Shown by `kubectl rollout history`.
     kubernetes.io/change-cause: "{{ app_change_cause }}"
 spec:
+{% if not backend_hpa_enabled | bool %}
   replicas: {{ backend_replicas }}
+{% else %}
+  # No replicas field: the HorizontalPodAutoscaler (hpa.yaml.j2) owns the replica count.
+{% endif %}
   revisionHistoryLimit: 10
   minReadySeconds: {{ rollout_min_ready_seconds }}
   # A rollout without progress for this long is marked failed (ProgressDeadlineExceeded).
