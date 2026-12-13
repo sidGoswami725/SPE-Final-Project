@@ -1,0 +1,77 @@
+---
+# Read-only checks of stage 1: security on (401 without credentials), TLS verified for the in-cluster name,
+# version and health with credentials, Services ClusterIP only, data volume bound. Requests run with curl
+# inside the Elasticsearch pod; credentials go on stdin (es_api.yml explains why).
+
+- name: Verify Elasticsearch | Load the credentials
+  ansible.builtin.import_tasks: credentials.yml
+
+- name: Verify Elasticsearch | Without credentials, through the Service name (TLS verified against the CA)
+  ansible.builtin.command:
+    argv: [kubectl, --context, "{{ k8s_context }}", -n, "{{ elk_namespace }}", exec, elasticsearch-0,
+           -c, elasticsearch, --,
+           curl, -sS, -o, /dev/null, -w, "%{http_code}", --cacert, /usr/share/elasticsearch/config/certs/ca.crt,
+           "https://elasticsearch.{{ elk_namespace }}.svc:{{ elk_es_port }}/"]
+  register: elk_anonymous
+  changed_when: false
+  failed_when: false
+
+- name: Verify Elasticsearch | Version, health and the Watcher/ML settings
+  ansible.builtin.include_tasks:
+    file: es_api.yml
+    apply:
+      tags: [always]
+  loop:
+    - {name: root, method: GET, path: ""}
+    - {name: health, method: GET, path: _cluster/health}
+    - {name: xpack, method: GET, path: "_xpack?categories=features"}
+  loop_control:
+    loop_var: elk_req
+    label: "{{ elk_req.name }}"
+
+- name: Verify Elasticsearch | Services and data volume
+  kubernetes.core.k8s_info:
+    kind: "{{ item }}"
+    namespace: "{{ elk_namespace }}"
+    kubeconfig: "{{ k8s_kubeconfig }}"
+    context: "{{ k8s_context }}"
+  loop: [Service, PersistentVolumeClaim]
+  register: elk_objects
+
+- name: Verify Elasticsearch | Summarise
+  ansible.builtin.set_fact:
+    elk_service_types: "{{ elk_objects.results[0].resources | map(attribute='spec.type') | list }}"
+    elk_pvcs: "{{ elk_objects.results[1].resources }}"
+    elk_features: "{{ elk_es.xpack.body.features | default({}) }}"
+
+- name: Verify Elasticsearch | Require the expected state
+  ansible.builtin.assert:
+    that:
+      - elk_anonymous.stdout == '401'
+      - elk_es.root.body.version.number | default('') == elk_version
+      - elk_es.health.body.status | default('') in ['green', 'yellow']
+      - not (elk_features.watcher.enabled | default(true))
+      - not (elk_features.ml.enabled | default(true))
+      - elk_service_types | length > 0
+      - elk_service_types | difference(['ClusterIP']) | length == 0
+      - elk_pvcs | length == 1
+      - elk_pvcs[0].status.phase == 'Bound'
+    fail_msg: "VERIFY FAILED: see the values in the report below."
+    quiet: true
+  ignore_errors: true
+  register: elk_verify_es_result
+
+- name: Verify Elasticsearch | Report
+  ansible.builtin.debug:
+    msg:
+      - "Security: HTTP {{ elk_anonymous.stdout }} without credentials (expected 401){{ '' if elk_anonymous.rc == 0 else ': ' ~ (elk_anonymous.stderr | truncate(200)) }}; TLS verified for elasticsearch.{{ elk_namespace }}.svc"
+      - "Elasticsearch {{ elk_es.root.body.version.number | default('?') }}, cluster '{{ elk_es.health.body.cluster_name | default('?') }}': {{ elk_es.health.body.status | default('?') }}, {{ elk_es.health.body.number_of_nodes | default('?') }} node(s), {{ elk_es.health.body.active_shards | default('?') }} active shard(s)"
+      - "Watcher enabled: {{ elk_features.watcher.enabled | default('?') }}; machine learning enabled: {{ elk_features.ml.enabled | default('?') }} (both expected false)"
+      - "Service types: {{ elk_service_types | unique | join(', ') }} (no LoadBalancer or NodePort)"
+      - "Data volume: {{ elk_pvcs[0].metadata.name if elk_pvcs else 'none' }} {{ elk_pvcs[0].status.phase if elk_pvcs else '' }} {{ elk_pvcs[0].status.capacity.storage if elk_pvcs else '' }} ({{ elk_pvcs[0].spec.storageClassName if elk_pvcs else '' }})"
+      - "RESULT: {{ 'VERIFIED' if elk_verify_es_result is succeeded else 'FAILED' }}"
+
+- name: Verify Elasticsearch | Fail the run if a check failed
+  ansible.builtin.fail:
+    msg: "Elasticsearch verification failed (see the report)."
+  when: elk_verify_es_result is failed

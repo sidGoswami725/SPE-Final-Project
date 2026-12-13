@@ -1,0 +1,57 @@
+{
+  "index_patterns": ["{{ elk_data_stream }}*"],
+  "data_stream": {},
+  "priority": 200,
+  "_meta": {
+    "description": "Backend and frontend logs of namespace {{ elk_source_namespace }}; fields of docs/contracts.md section 6",
+    "managed_by": "ansible"
+  },
+  "template": {
+    "settings": {
+      "index.number_of_shards": 1,
+      "index.number_of_replicas": 0,
+      "index.lifecycle.name": "{{ elk_data_stream }}",
+      "index.refresh_interval": "10s"
+    },
+    "mappings": {
+      "dynamic": false,
+      "properties": {
+        "@timestamp": {"type": "date"},
+        "event": {"type": "keyword"},
+        "level": {"type": "keyword"},
+        "service": {"type": "keyword"},
+        "instance": {"type": "keyword"},
+        "git_commit": {"type": "keyword"},
+        "logger": {"type": "keyword"},
+        "message": {"type": "match_only_text"},
+        "method": {"type": "keyword"},
+        "route": {"type": "keyword"},
+        "path": {"type": "keyword", "ignore_above": 512},
+        "status": {"type": "short"},
+        "is_error": {"type": "byte"},
+        "latency_ms": {"type": "float"},
+        "request_id": {"type": "keyword"},
+        "model_version": {"type": "keyword"},
+        "feature_version": {"type": "keyword"},
+        "prediction_type": {"type": "keyword"},
+        "match_id": {"type": "keyword"},
+        "teams": {"type": "keyword"},
+        "venue": {"type": "keyword"},
+        "win_probability": {"type": "float"},
+        "n_timeline_entries": {"type": "integer"},
+        "component": {"type": "keyword"},
+        "error_type": {"type": "keyword"},
+        "stack_trace": {"type": "text", "index": false},
+        "source": {"type": "keyword"},
+        "structured": {"type": "boolean"},
+        "kubernetes": {
+          "properties": {
+            "namespace": {"type": "keyword"},
+            "pod": {"properties": {"name": {"type": "keyword"}}},
+            "container": {"properties": {"name": {"type": "keyword"}}}
+          }
+        }
+      }
+    }
+  }
+}

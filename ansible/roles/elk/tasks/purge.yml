@@ -1,0 +1,55 @@
+---
+# DESTRUCTIVE: delete the whole logging namespace (ansible/playbooks/logging.yml --tags purge
+# -e elk_purge_confirm=<elk_namespace>). Gone for good: the Elasticsearch data volume and all stored logs, the
+# Secrets (passwords, Kibana encryption keys, certificates), the dashboard and every other object in the
+# namespace. A later deploy starts from nothing with new credentials.
+# The confirmation is checked first, before any contact with the cluster. Never touches another namespace.
+
+- name: Purge | Require explicit confirmation
+  ansible.builtin.assert:
+    that:
+      - elk_purge_confirm | default('') | string == elk_namespace
+      - elk_namespace not in [k8s_namespace, 'vault', 'default', 'kube-system', 'kube-public', 'kube-node-lease']
+    fail_msg: >-
+      PURGE REFUSED: this deletes namespace '{{ elk_namespace }}' with all stored logs, the data volume and
+      every Secret. To confirm, add -e elk_purge_confirm={{ elk_namespace }}. Nothing was changed.
+    quiet: true
+
+- name: Purge | Check the Kubernetes Python client
+  ansible.builtin.import_role:
+    name: k8s_preflight
+    tasks_from: python_client
+
+- name: Purge | Check the Kubernetes context
+  ansible.builtin.import_role:
+    name: k8s_preflight
+    tasks_from: context
+
+# Filebeat's Role and RoleBinding live in the source namespace, so deleting elk_namespace would leave them
+# behind: delete them first, by name (nothing else in that namespace is touched).
+- name: Purge | Filebeat's RoleBinding and Role in the source namespace
+  kubernetes.core.k8s:
+    state: absent
+    definition: "{{ lookup('ansible.builtin.template', elk_manifest_dir ~ '/' ~ item) }}"
+    kubeconfig: "{{ k8s_kubeconfig }}"
+    context: "{{ k8s_context }}"
+    wait: true
+    wait_timeout: 60
+  loop:
+    - filebeat-rolebinding.yaml.j2
+    - filebeat-role.yaml.j2
+
+- name: Purge | Delete the namespace (data volume, Secrets and certificates included)
+  kubernetes.core.k8s:
+    state: absent
+    api_version: v1
+    kind: Namespace
+    name: "{{ elk_namespace }}"
+    kubeconfig: "{{ k8s_kubeconfig }}"
+    context: "{{ k8s_context }}"
+    wait: true
+    wait_timeout: 300
+
+- name: Purge | Report
+  ansible.builtin.debug:
+    msg: "Namespace {{ elk_namespace }} deleted with its data volume, Secrets and certificates."

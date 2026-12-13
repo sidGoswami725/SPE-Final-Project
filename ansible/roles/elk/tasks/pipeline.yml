@@ -1,0 +1,162 @@
+---
+# Stage 3: log pipeline. Needs stages 1 and 2.
+#   Elasticsearch: the retention policy, the index template of the data stream, the least-privilege role and
+#   user for Logstash.
+#   Kubernetes: the Logstash Secrets (first run only), ConfigMap, ClusterIP Service and Deployment (waits until
+#   Ready); then, unless elk_filebeat_enabled=false, Filebeat: its service account (in elk_namespace), the
+#   read-only Role and RoleBinding in elk_source_namespace; then a check with the API server that the account
+#   can read nothing else (filebeat_access.yml); only then its ConfigMap and Deployment.
+# Idempotent. Outside elk_namespace it creates exactly two objects: the Role and RoleBinding named
+# elk_filebeat_role in elk_source_namespace (removed again by remove-pipeline, remove and purge).
+
+- name: Pipeline | Check the Kubernetes Python client
+  ansible.builtin.import_role:
+    name: k8s_preflight
+    tasks_from: python_client
+
+- name: Pipeline | Check the Kubernetes context
+  ansible.builtin.import_role:
+    name: k8s_preflight
+    tasks_from: context
+
+- name: Pipeline | Memory check
+  ansible.builtin.import_tasks: memory_gate.yml
+  vars:
+    elk_gate_stage: pipeline
+    elk_gate_kind: Deployment
+    elk_gate_name: logstash
+
+- name: Pipeline | Load the Elasticsearch credentials
+  ansible.builtin.import_tasks: credentials.yml
+
+- name: Pipeline | Logstash Secrets
+  ansible.builtin.import_tasks: secrets_pipeline.yml
+
+- name: Pipeline | Load the logstash_writer password
+  ansible.builtin.import_tasks: credentials_writer.yml
+
+# PUT requests replace the object with the same content: idempotent. The writer's password is set from the
+# Secret on every run (same value), without appearing in any loop item or output.
+- name: Pipeline | Retention policy, index template, writer role and user in Elasticsearch
+  ansible.builtin.include_tasks:
+    file: es_api.yml
+    apply:
+      tags: [always]
+  loop:
+    - name: ilm_policy
+      method: PUT
+      path: "_ilm/policy/{{ elk_data_stream }}"
+      body: "{{ lookup('ansible.builtin.template', elk_manifest_dir ~ '/elasticsearch/ilm-policy.json.j2', convert_data=False) | from_json }}"
+    - name: index_template
+      method: PUT
+      path: "_index_template/{{ elk_data_stream }}"
+      body: "{{ lookup('ansible.builtin.template', elk_manifest_dir ~ '/elasticsearch/index-template.json.j2', convert_data=False) | from_json }}"
+    - name: writer_role
+      method: PUT
+      path: "_security/role/{{ elk_logstash_writer_role }}"
+      body: "{{ lookup('ansible.builtin.template', elk_manifest_dir ~ '/elasticsearch/logstash-writer-role.json.j2', convert_data=False) | from_json }}"
+    - name: writer_user
+      method: PUT
+      path: "_security/user/{{ elk_logstash_writer_user }}"
+      body:
+        roles: ["{{ elk_logstash_writer_role }}"]
+        full_name: Logstash writer for the ipl log pipeline
+        metadata: {managed_by: ansible}
+      add_writer_password: true
+  loop_control:
+    loop_var: elk_req
+    label: "{{ elk_req.name }}"
+
+# The first deploy pulls the image (about 550 MB compressed); Logstash starts slowly with half a CPU.
+- name: Pipeline | Logstash ConfigMap, Service and Deployment (waits until Ready)
+  kubernetes.core.k8s:
+    state: present
+    apply: true
+    definition: "{{ lookup('ansible.builtin.template', elk_manifest_dir ~ '/' ~ item) }}"
+    kubeconfig: "{{ k8s_kubeconfig }}"
+    context: "{{ k8s_context }}"
+    wait: "{{ item == 'logstash-deployment.yaml.j2' }}"
+    wait_timeout: 900
+  loop:
+    - logstash-configmap.yaml.j2
+    - logstash-service.yaml.j2
+    - logstash-deployment.yaml.j2
+  register: elk_logstash_apply
+
+- name: Pipeline | Filebeat
+  when: elk_filebeat_enabled | bool
+  block:
+    # The Role goes into the application's namespace; it must already exist (this stage never creates it).
+    - name: Pipeline | The source namespace must exist
+      kubernetes.core.k8s_info:
+        kind: Namespace
+        name: "{{ elk_source_namespace }}"
+        kubeconfig: "{{ k8s_kubeconfig }}"
+        context: "{{ k8s_context }}"
+      register: elk_source_ns
+
+    - name: Pipeline | Refuse a missing or protected source namespace
+      ansible.builtin.assert:
+        that:
+          - elk_source_ns.resources | length == 1
+          - elk_source_namespace not in ['vault', elk_namespace, 'default', 'kube-system', 'kube-public', 'kube-node-lease']
+        fail_msg: "REFUSED: source namespace '{{ elk_source_namespace }}' is missing or not allowed. Filebeat was not deployed."
+        quiet: true
+
+    # Least privilege first, workload last.
+    - name: Pipeline | Filebeat service account, read-only Role and RoleBinding
+      kubernetes.core.k8s:
+        state: present
+        apply: true
+        definition: "{{ lookup('ansible.builtin.template', elk_manifest_dir ~ '/' ~ item) }}"
+        kubeconfig: "{{ k8s_kubeconfig }}"
+        context: "{{ k8s_context }}"
+      loop:
+        - filebeat-serviceaccount.yaml.j2
+        - filebeat-role.yaml.j2
+        - filebeat-rolebinding.yaml.j2
+      register: elk_filebeat_access_apply
+
+    # Before any Filebeat pod exists: ask the API server what the account may do. If it could read anything
+    # beyond pods and pod logs in the source namespace (for example through a binding to all service accounts),
+    # stop here: the ConfigMap and Deployment are not created.
+    - name: Pipeline | What may Filebeat's service account do?
+      ansible.builtin.import_tasks: filebeat_access.yml
+
+    - name: Pipeline | Refuse to start Filebeat unless its access is exactly as intended
+      ansible.builtin.assert:
+        that:
+          - elk_filebeat_access_wrong | length == 0
+          - elk_filebeat_bindings == 'RoleBinding in ' ~ elk_source_namespace
+          - elk_filebeat_group_bindings == ''
+        fail_msg: >-
+          REFUSED: Filebeat's service account has unexpected access. Unexpected answers for
+          {{ elk_filebeat_access_wrong }}; bindings naming it: {{ elk_filebeat_bindings }}; bindings to all
+          service accounts: {{ elk_filebeat_group_bindings or 'none' }}. Filebeat was not deployed; its service
+          account, Role and RoleBinding remain (remove them with --tags remove-pipeline).
+        success_msg: >-
+          {{ elk_filebeat_can_i.results | length }} access checks as expected (pods and pod logs in
+          {{ elk_source_namespace }} only); only binding: {{ elk_filebeat_bindings }}
+
+    # The first deploy pulls the image (about 140 MB compressed).
+    - name: Pipeline | Filebeat ConfigMap and Deployment (waits until Ready)
+      kubernetes.core.k8s:
+        state: present
+        apply: true
+        definition: "{{ lookup('ansible.builtin.template', elk_manifest_dir ~ '/' ~ item) }}"
+        kubeconfig: "{{ k8s_kubeconfig }}"
+        context: "{{ k8s_context }}"
+        wait: "{{ item == 'filebeat-deployment.yaml.j2' }}"
+        wait_timeout: 600
+      loop:
+        - filebeat-configmap.yaml.j2
+        - filebeat-deployment.yaml.j2
+      register: elk_filebeat_apply
+
+- name: Pipeline | Report
+  ansible.builtin.debug:
+    msg:
+      - "Elasticsearch: retention policy and index template '{{ elk_data_stream }}' ({{ elk_retention_delete_after }} retention), role {{ elk_logstash_writer_role }}, user {{ elk_logstash_writer_user }}"
+      - "{{ elk_logstash_apply.results | map(attribute='item') | zip(elk_logstash_apply.results | map(attribute='changed')) | map('join', ': changed=') | list }}"
+      - "{{ ((elk_filebeat_access_apply.results + elk_filebeat_apply.results) | map(attribute='item') | zip((elk_filebeat_access_apply.results + elk_filebeat_apply.results) | map(attribute='changed')) | map('join', ': changed=') | list) if elk_filebeat_enabled | bool else 'Filebeat: not deployed (elk_filebeat_enabled=false)' }}"
+      - "Next: --tags verify-pipeline"

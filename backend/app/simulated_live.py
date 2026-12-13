@@ -33,6 +33,7 @@ from ipl_core.model import BundleError
 
 from app.config import Settings
 from app.cursor import Cursor, CursorCodec, CursorInvalid, signing_key
+from app.observability import log_prediction, match_fields
 from app.schemas_live import (AdvanceRequest, LiveMatch, LiveMatchList, LiveResult, LiveScoreboard, LiveStateResponse,
                               LiveStepResponse)
 from app.simulation import Frame, LiveStore, PositionOutOfRange, Predictor, frame, is_finished
@@ -150,14 +151,20 @@ def _session_fields(match: Match, f: Frame, cursor: Cursor, live: LiveRuntime) -
         result=LiveResult(**asdict(f.result)) if f.result else None)
 
 
-def _frame(match: Match, position: int, bundle: Predictor, live: LiveRuntime, *, history: bool) -> Frame:
+def _frame(match: Match, position: int, bundle: Predictor, live: LiveRuntime, *, history: bool,
+           prediction_type: str) -> Frame:
+    """The frame at `position`; logs one `prediction` event (never the cursor or the session id)."""
+    started = time.perf_counter()
     try:
-        return frame(match, position, bundle, history=history, last=live.store.final_positions[match.match_id])
+        f = frame(match, position, bundle, history=history, last=live.store.final_positions[match.match_id])
     except PositionOutOfRange as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except (BundleError, ValueError) as exc:
         log.exception("simulated live: frame %d of match %s could not be built", position, match.match_id)
         raise HTTPException(status_code=500, detail=f"simulation could not be built: {exc}") from exc
+    log_prediction("prediction", prediction_type, model_version=bundle.version, started=started,
+                   **match_fields(match), win_probability=f.win_probability)
+    return f
 
 
 # --------------------------------------------------------------------------------------------------
@@ -177,7 +184,7 @@ def list_live_matches(live: LiveDep, request: Request) -> LiveMatchList:
 def start(match: LiveMatchDep, bundle: PredictorDep, live: LiveDep) -> LiveStepResponse:
     cursor = Cursor(sid=secrets.token_hex(16), mid=match.match_id, pos=0, mv=bundle.version,
                     ds=live.store.checksum, exp=int(time.time()) + live.ttl_seconds)
-    f = _frame(match, 0, bundle, live, history=False)
+    f = _frame(match, 0, bundle, live, history=False, prediction_type="simulated_live_start")
     return LiveStepResponse(**_session_fields(match, f, cursor, live), entry=None)
 
 
@@ -187,12 +194,12 @@ def advance(body: AdvanceRequest, match: LiveMatchDep, bundle: PredictorDep, liv
     if is_finished(match, cursor.pos, live.store.final_positions[match.match_id]):
         raise HTTPException(status_code=409, detail="simulation finished; start a new session")
     nxt = cursor.advanced()
-    f = _frame(match, nxt.pos, bundle, live, history=False)
+    f = _frame(match, nxt.pos, bundle, live, history=False, prediction_type="simulated_live_advance")
     return LiveStepResponse(**_session_fields(match, f, nxt, live), entry=f.entries[-1])
 
 
 @router.get("/{match_id}/state", response_model=LiveStateResponse)
 def state(cursor: CursorParam, match: LiveMatchDep, bundle: PredictorDep, live: LiveDep) -> LiveStateResponse:
     current = checked_cursor(cursor, match, live, bundle)
-    f = _frame(match, current.pos, bundle, live, history=True)
+    f = _frame(match, current.pos, bundle, live, history=True, prediction_type="simulated_live_state")
     return LiveStateResponse(**_session_fields(match, f, current, live), entries=list(f.entries))

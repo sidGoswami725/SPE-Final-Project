@@ -1,0 +1,57 @@
+---
+# Stage 2: Kibana. Needs stage 1. Sets the kibana_system password first (so Kibana starts cleanly), then
+# applies the ClusterIP Service and the Deployment and waits until Kibana is Available. Idempotent; changes
+# nothing outside elk_namespace.
+
+- name: Kibana | Check the Kubernetes Python client
+  ansible.builtin.import_role:
+    name: k8s_preflight
+    tasks_from: python_client
+
+- name: Kibana | Check the Kubernetes context
+  ansible.builtin.import_role:
+    name: k8s_preflight
+    tasks_from: context
+
+- name: Kibana | Memory check
+  ansible.builtin.import_tasks: memory_gate.yml
+  vars:
+    elk_gate_stage: kibana
+    elk_gate_kind: Deployment
+    elk_gate_name: kibana
+
+- name: Kibana | kibana_system password
+  ansible.builtin.import_tasks: configure.yml
+
+# The first deploy pulls the image (about 550 MB compressed) and runs saved-object migrations.
+- name: Kibana | Service and Deployment
+  kubernetes.core.k8s:
+    state: present
+    apply: true
+    definition: "{{ lookup('ansible.builtin.template', elk_manifest_dir ~ '/' ~ item) }}"
+    kubeconfig: "{{ k8s_kubeconfig }}"
+    context: "{{ k8s_context }}"
+  loop:
+    - kibana-service.yaml.j2
+    - kibana-deployment.yaml.j2
+  register: elk_kibana_apply
+
+- name: Kibana | Wait until Available
+  kubernetes.core.k8s_info:
+    kind: Deployment
+    namespace: "{{ elk_namespace }}"
+    name: kibana
+    kubeconfig: "{{ k8s_kubeconfig }}"
+    context: "{{ k8s_context }}"
+    wait: true
+    wait_condition:
+      type: Available
+      status: "True"
+    wait_timeout: 900
+
+- name: Kibana | Report
+  ansible.builtin.debug:
+    msg:
+      - "Kibana {{ elk_version }} Available in namespace '{{ elk_namespace }}' (ClusterIP only)"
+      - "{{ elk_kibana_apply.results | map(attribute='item') | zip(elk_kibana_apply.results | map(attribute='changed')) | map('join', ': changed=') | list }}"
+      - "Next: --tags verify-kibana; open it with scripts/logging-port-forward.sh"

@@ -1,0 +1,47 @@
+---
+# Part of the Kibana stage (kibana.yml), before Kibana starts: give the built-in kibana_system user (Kibana's
+# least-privilege service account) the password from the Secret.
+# Requests run with curl inside the Elasticsearch pod (kubectl exec); the credentials travel on curl's stdin
+# as a config file (-K -), so they are never part of a command line, a process list or a log. Idempotent:
+# setting the same password again changes nothing for Kibana.
+
+- name: Configure | Load the credentials
+  ansible.builtin.import_tasks: credentials.yml
+
+- name: Configure | Wait for Elasticsearch to be Ready
+  kubernetes.core.k8s_info:
+    kind: Pod
+    namespace: "{{ elk_namespace }}"
+    name: elasticsearch-0
+    kubeconfig: "{{ k8s_kubeconfig }}"
+    context: "{{ k8s_context }}"
+    wait: true
+    wait_condition:
+      type: Ready
+      status: "True"
+    wait_timeout: 600
+
+- name: Configure | Set the kibana_system password (request on stdin, not shown)
+  ansible.builtin.command:
+    argv: [kubectl, --context, "{{ k8s_context }}", -n, "{{ elk_namespace }}", exec, -i, elasticsearch-0,
+           -c, elasticsearch, --,
+           curl, -sS, -K, -, --cacert, /usr/share/elasticsearch/config/certs/ca.crt, -o, /dev/null,
+           -w, "%{http_code}", -H, "Content-Type: application/json", -X, POST,
+           "https://127.0.0.1:{{ elk_es_port }}/_security/user/kibana_system/_password"]
+    stdin: |
+      user = "elastic:{{ elk_elastic_password }}"
+      data = "{\"password\":\"{{ elk_kibana_system_password }}\"}"
+  register: elk_kibana_password_set
+  changed_when: false
+  failed_when: false
+  no_log: true
+
+- name: Configure | Require HTTP 200 from Elasticsearch
+  ansible.builtin.assert:
+    that:
+      - elk_kibana_password_set.rc == 0
+      - elk_kibana_password_set.stdout == '200'
+    fail_msg: >-
+      CONFIGURE FAILED: setting the kibana_system password returned HTTP '{{ elk_kibana_password_set.stdout }}'
+      (exit {{ elk_kibana_password_set.rc }}): {{ elk_kibana_password_set.stderr | default('') | truncate(300) }}
+    success_msg: "kibana_system password set (HTTP 200); value not shown"

@@ -1,0 +1,41 @@
+# Filebeat {{ elk_version }} (docs/logging.md, "Collector isolation"). One CEL input reads the container logs of
+# namespace {{ elk_source_namespace }} through the Kubernetes API, as service account
+# {{ elk_namespace }}/{{ elk_filebeat_service_account }}; no host files are read or mounted. Events go to Logstash
+# over TLS (certificate verified against the Logstash Beats CA). No secrets in this file: the API token is the
+# pod's projected service-account token, re-read from its file.
+filebeat.inputs:
+  - type: cel
+    id: ipl-pod-logs
+    interval: {{ elk_filebeat_poll_interval }}
+    resource.url: https://kubernetes.default.svc
+    resource.timeout: 20s
+    resource.ssl:
+      certificate_authorities: ["{{ elk_filebeat_api_dir }}/ca.crt"]
+      verification_mode: full
+    # Bearer token from the projected token file. The kubelet replaces the file before the token expires
+    # ({{ elk_filebeat_token_ttl_seconds }} s); Filebeat re-reads it every {{ elk_filebeat_token_reread }}, so a rotated token is used
+    # well before the old one expires.
+    auth.file:
+      path: {{ elk_filebeat_api_dir }}/token
+      prefix: "Bearer "
+      refresh_interval: {{ elk_filebeat_token_reread }}
+    redact:
+      fields: []
+    state:
+      namespace: {{ elk_source_namespace }}
+      limit_bytes: "{{ elk_filebeat_limit_bytes }}"
+      initial_tail_lines: "{{ elk_filebeat_initial_tail_lines }}"
+    program: |
+{{ lookup('ansible.builtin.file', elk_manifest_dir ~ '/filebeat/ipl-pod-logs.cel') | indent(6, first=True) }}
+
+output.logstash:
+  hosts: ["logstash.{{ elk_namespace }}.svc:{{ elk_logstash_beats_port }}"]
+  ssl.enabled: true
+  ssl.certificate_authorities: ["/etc/filebeat-logstash-ca/ca.crt"]
+  ssl.verification_mode: full
+
+max_procs: 1
+http.enabled: false
+monitoring.enabled: false
+logging.level: warning
+logging.metrics.enabled: false

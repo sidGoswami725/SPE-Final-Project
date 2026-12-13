@@ -1,0 +1,43 @@
+---
+# Create a private CA and one server certificate signed by it, in an existing private directory (imported with
+# vars elk_tls_gen_dir, elk_tls_gen_ca_cn, elk_tls_gen_cn, elk_tls_gen_sans). Leaves ca.crt, ca.key, tls.crt and
+# tls.key (PKCS#8, as Logstash requires) in the directory; the caller stores ca.crt, tls.crt and tls.key in a
+# Secret and removes the directory, CA key included, so nothing else can ever be signed by this CA.
+
+- name: "TLS {{ elk_tls_gen_cn }} | Private CA"
+  ansible.builtin.command:
+    argv: [openssl, req, -x509, -newkey, "rsa:{{ elk_tls_key_bits }}", -nodes, -sha256,
+           -keyout, "{{ elk_tls_gen_dir }}/ca.key", -out, "{{ elk_tls_gen_dir }}/ca.crt",
+           -days, "{{ elk_tls_days }}", -subj, "/CN={{ elk_tls_gen_ca_cn }}",
+           -addext, "basicConstraints=critical,CA:TRUE", -addext, "keyUsage=critical,keyCertSign,cRLSign"]
+  changed_when: true
+
+- name: "TLS {{ elk_tls_gen_cn }} | Server key and certificate request"
+  ansible.builtin.command:
+    argv: [openssl, req, -newkey, "rsa:{{ elk_tls_key_bits }}", -nodes, -sha256,
+           -keyout, "{{ elk_tls_gen_dir }}/tls.key", -out, "{{ elk_tls_gen_dir }}/tls.csr",
+           -subj, "/CN={{ elk_tls_gen_cn }}"]
+  changed_when: true
+
+- name: "TLS {{ elk_tls_gen_cn }} | Server certificate extensions (the names clients use)"
+  ansible.builtin.copy:
+    dest: "{{ elk_tls_gen_dir }}/tls.ext"
+    mode: "0600"
+    content: |
+      basicConstraints = CA:FALSE
+      keyUsage = critical, digitalSignature, keyEncipherment
+      extendedKeyUsage = serverAuth
+      subjectAltName = {{ elk_tls_gen_sans | join(', ') }}
+
+- name: "TLS {{ elk_tls_gen_cn }} | Sign the server certificate"
+  ansible.builtin.command:
+    argv: [openssl, x509, -req, -sha256, -in, "{{ elk_tls_gen_dir }}/tls.csr",
+           -CA, "{{ elk_tls_gen_dir }}/ca.crt", -CAkey, "{{ elk_tls_gen_dir }}/ca.key", -CAcreateserial,
+           -out, "{{ elk_tls_gen_dir }}/tls.crt", -days, "{{ elk_tls_days }}",
+           -extfile, "{{ elk_tls_gen_dir }}/tls.ext"]
+  changed_when: true
+
+- name: "TLS {{ elk_tls_gen_cn }} | Check the certificate chain"
+  ansible.builtin.command:
+    argv: [openssl, verify, -CAfile, "{{ elk_tls_gen_dir }}/ca.crt", "{{ elk_tls_gen_dir }}/tls.crt"]
+  changed_when: false

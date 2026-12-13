@@ -47,6 +47,7 @@ Both Deployments: `RollingUpdate` with `maxSurge: 1`, `maxUnavailable: 0`, `minR
 | `scripts/rollout_probe.py` | Measures availability during a rolling update |
 | `k8s/backend/hpa.yaml.j2` | HorizontalPodAutoscaler for the backend |
 | `scripts/hpa_load.py`, `scripts/hpa_watch.sh` | CPU load and a read-only recorder for the autoscaling demonstration |
+| `k8s/logging/`, `ansible/playbooks/logging.yml` | Elasticsearch, Kibana, Logstash and Filebeat in namespace `logging`, deployed in stages; Filebeat reads `ipl` logs through the API ([logging.md](logging.md)) |
 
 ## Prerequisites (once)
 

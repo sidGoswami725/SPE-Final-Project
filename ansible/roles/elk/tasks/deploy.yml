@@ -1,0 +1,8 @@
+---
+# Compatibility wrapper: stage 1 (Elasticsearch) and stage 2 (Kibana). The playbook runs the stages separately
+# (--tags elasticsearch, kibana); see ansible/playbooks/logging.yml.
+- name: Deploy | Elasticsearch
+  ansible.builtin.import_tasks: elasticsearch.yml
+
+- name: Deploy | Kibana
+  ansible.builtin.import_tasks: kibana.yml

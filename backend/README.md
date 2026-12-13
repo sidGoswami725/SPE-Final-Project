@@ -44,6 +44,7 @@ with the reason, and the model-dependent endpoints answer 503.
 | `REPLAY_DATA_DIR` | `<repo>/data/raw/ipl_json` | Cricsheet JSON files; the match id is the file name |
 | `GIT_COMMIT` | unset, reported as `null` | Set by the image build; shown by `/version` |
 | `BUILD_TIME` | unset, reported as `null` | Set by the image build; shown by `/version` |
+| `LOG_FORMAT` | `json` | `json`: one JSON object per log line on stdout (for ELK); `text`: readable lines for local development ([Logging](#logging)) |
 | `SIMULATED_LIVE_DATA_DIR` | unset: Simulated Live answers 503 | Cricsheet JSON files; the usable 2026 matches in it are served. Set it explicitly, e.g. `data/raw/ipl_json` |
 | `SIMULATION_SECRET` | unset: Simulated Live answers 503 | HMAC-SHA256 key for session cursors. At least 32 characters, identical on every replica. A secret: never commit it |
 | `SIMULATION_TTL_SECONDS` | `21600` (6 hours) | Session lifetime, fixed when the session starts (1 s to 7 days) |
@@ -409,6 +410,26 @@ curl -s -X POST localhost:8000/api/simulated-live/1527674/advance -H 'content-ty
 With several local processes or replicas, give all of them the same `SIMULATION_SECRET`. In Kubernetes,
 put it in a Secret (or Vault) and mount the same 2026 files and model in every pod.
 
+## Logging
+
+Every log line, the app's and uvicorn's, is one JSON object on stdout (`LOG_FORMAT=json`, the default;
+`LOG_FORMAT=text` gives readable lines for local development). Format and field names: contract section 6
+(`docs/contracts.md`); implementation: `app/observability.py`.
+
+| `event` | When |
+|---|---|
+| `http_request` | Every request: `method`, `route` (template), `path`, `status`, `latency_ms` (whole request), `request_id`, `model_version`. Successful `/health` and `/version` (Kubernetes probes) are not logged; failing ones are |
+| `prediction` | `POST /api/predict` and each Simulated Live `start` / `advance` / `state`: `prediction_type`, `match_id`, `teams`, `venue`, `win_probability`, `model_version`, `latency_ms` (model work), `request_id` |
+| `replay_served` | A whole replay computed in one request (`GET .../replay`, `POST .../replay/start`): one event with `n_timeline_entries`, not one per ball |
+| `model_loaded` | Startup: `model_version`, `feature_version`. Also `matches_loaded`, `simulated_live_loaded`, `simulated_live_unavailable`, `startup_error` |
+
+Never logged: query strings (the Simulated Live cursor of `GET .../state`), request and response bodies
+(the cursor of `POST .../advance`), headers, the session id, secrets. uvicorn's own access log is switched off
+because it would log query strings. `path` is logged only when the request matched a route. Team and venue
+names sent to `POST /api/predict` are free text: logged only if they are names of the loaded matches,
+otherwise as `"other"`. `request_id` is Nginx's `X-Request-ID` (if it looks like an id) or a new UUID; it
+links the `http_request` and `prediction` lines of one request.
+
 ## Limitations
 
 - **Step-by-step replays are per process.** With several replicas, use the stateless `GET .../replay`
@@ -429,9 +450,8 @@ put it in a Secret (or Vault) and mount the same 2026 files and model in every p
   The app serves every usable 2008–2025 match in `REPLAY_DATA_DIR`.
 - **Provisional labels.** The `event` grammar and the structured delivery fields are revision 6
   proposals, still to be agreed.
-- **Logging:** the app uses plain logging; the JSON log format for ELK (contract section 6) is not
-  implemented. CORS is not configured, because the contract serves the frontend and API from one origin
-  through nginx.
+- **No drift score in the logs.** Model drift is not measured yet (a possible later extension).
+- **CORS is not configured**, because the contract serves the frontend and API from one origin through nginx.
 
 ## Tests
 

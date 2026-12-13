@@ -1,0 +1,7 @@
+---
+# Compatibility wrapper: the read-only checks of stages 1 and 2 (--tags verify-elasticsearch, verify-kibana).
+- name: Verify | Elasticsearch
+  ansible.builtin.import_tasks: verify_elasticsearch.yml
+
+- name: Verify | Kibana
+  ansible.builtin.import_tasks: verify_kibana.yml

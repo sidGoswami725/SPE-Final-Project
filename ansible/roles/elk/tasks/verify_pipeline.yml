@@ -1,0 +1,226 @@
+---
+# Read-only checks of stage 3:
+#   - retention policy and index template as configured (0 replicas, 7-day delete);
+#   - the logstash_writer user authenticates, has exactly its role, can append to the data stream and nothing
+#     else (no read, delete, other indices, or security management);
+#   - Logstash Ready, its Service ClusterIP, its pipeline healthy;
+#   - once a collector ships logs (elk_filebeat_enabled): documents arrive, none from outside the source
+#     namespace, none with query strings, token-like values or forbidden fields.
+
+- name: Verify pipeline | Load the credentials
+  ansible.builtin.import_tasks: credentials.yml
+
+- name: Verify pipeline | Load the logstash_writer password
+  ansible.builtin.import_tasks: credentials_writer.yml
+
+- name: Verify pipeline | Elasticsearch objects and the writer's privileges
+  ansible.builtin.include_tasks:
+    file: es_api.yml
+    apply:
+      tags: [always]
+  loop:
+    - {name: ilm_policy, method: GET, path: "_ilm/policy/{{ elk_data_stream }}"}
+    - {name: index_template, method: GET, path: "_index_template/{{ elk_data_stream }}"}
+    - {name: writer_auth, method: GET, path: _security/_authenticate, as: writer}
+    - name: writer_privileges
+      method: POST
+      path: _security/user/_has_privileges
+      as: writer
+      body:
+        cluster: [monitor, manage, manage_security, manage_ilm, manage_index_templates]
+        index:
+          - names: ["{{ elk_data_stream }}"]
+            privileges: [create_doc, read, write, delete, delete_index, manage]
+          - names: [vault-logs, other-logs, .kibana]
+            privileges: [create_doc, read]
+  loop_control:
+    loop_var: elk_req
+    label: "{{ elk_req.name }}"
+
+- name: Verify pipeline | Logstash Deployment and Service
+  kubernetes.core.k8s_info:
+    kind: "{{ item }}"
+    namespace: "{{ elk_namespace }}"
+    name: logstash
+    kubeconfig: "{{ k8s_kubeconfig }}"
+    context: "{{ k8s_context }}"
+  loop: [Deployment, Service]
+  register: elk_logstash_objects
+
+# Logstash's API listens on 127.0.0.1 inside its pod; no credentials involved.
+- name: Verify pipeline | Logstash health report (inside the pod)
+  ansible.builtin.command:
+    argv: [kubectl, --context, "{{ k8s_context }}", -n, "{{ elk_namespace }}", exec, deployment/logstash,
+           -c, logstash, --, curl, -sS, --fail, "http://127.0.0.1:9600/_health_report"]
+  register: elk_logstash_health_raw
+  changed_when: false
+  failed_when: false
+
+# Collector isolation, checked against the API server itself (read-only; filebeat_access.yml):
+#   - SubjectAccessReviews through `kubectl auth can-i --as=<Filebeat's service account>`: what it may do in
+#     ipl, and that it may do nothing in vault, other namespaces or cluster-wide (its groups included);
+#   - every RoleBinding and ClusterRoleBinding in the cluster that names the service account: exactly one,
+#     the RoleBinding in ipl; none that grants to all service accounts (or all in logging);
+#   - the Role's rules: exactly pods get/list and pods/log get.
+- name: Verify pipeline | Filebeat isolation
+  when: elk_filebeat_enabled | bool
+  vars:
+    elk_filebeat_expected_rules:
+      - {apiGroups: [""], resources: [pods], verbs: [get, list]}
+      - {apiGroups: [""], resources: [pods/log], verbs: [get]}
+  block:
+    - name: Verify pipeline | Filebeat Deployment
+      kubernetes.core.k8s_info:
+        kind: Deployment
+        namespace: "{{ elk_namespace }}"
+        name: filebeat
+        kubeconfig: "{{ k8s_kubeconfig }}"
+        context: "{{ k8s_context }}"
+      register: elk_filebeat_deployment
+
+    - name: Verify pipeline | What may Filebeat's service account do?
+      ansible.builtin.import_tasks: filebeat_access.yml
+
+    - name: Verify pipeline | Role rules in the source namespace
+      kubernetes.core.k8s_info:
+        kind: Role
+        namespace: "{{ elk_source_namespace }}"
+        name: "{{ elk_filebeat_role }}"
+        kubeconfig: "{{ k8s_kubeconfig }}"
+        context: "{{ k8s_context }}"
+      register: elk_filebeat_role_info
+
+    - name: Verify pipeline | Filebeat summary
+      ansible.builtin.set_fact:
+        elk_filebeat_ready: "{{ (elk_filebeat_deployment.resources[0].status.readyReplicas | default(0)) == 1 }}"
+        elk_filebeat_rules: "{{ elk_filebeat_role_info.resources[0].rules | default([]) }}"
+
+    - name: Verify pipeline | Require the isolation
+      ansible.builtin.assert:
+        that:
+          - elk_filebeat_ready | bool
+          - elk_filebeat_access_wrong | length == 0
+          - elk_filebeat_bindings == 'RoleBinding in ' ~ elk_source_namespace
+          - elk_filebeat_group_bindings == ''
+          - elk_filebeat_rules == elk_filebeat_expected_rules
+        fail_msg: >-
+          ISOLATION CHECK FAILED: ready={{ elk_filebeat_ready }}; unexpected answers for
+          {{ elk_filebeat_access_wrong }}; bindings {{ elk_filebeat_bindings }}; group bindings
+          {{ elk_filebeat_group_bindings }}; rules {{ elk_filebeat_rules }}
+        success_msg: >-
+          Filebeat ready; {{ elk_filebeat_can_i.results | length }} access checks as expected (vault, other
+          namespaces and cluster-wide all refused); only binding: {{ elk_filebeat_bindings }}
+      ignore_errors: true
+      register: elk_verify_filebeat_result
+
+- name: Verify pipeline | Summarise
+  ansible.builtin.set_fact:
+    elk_ilm_phases: "{{ elk_es.ilm_policy.body[elk_data_stream].policy.phases | default({}) }}"
+    elk_template_settings: "{{ (elk_es.index_template.body.index_templates | default([{}]))[0].index_template.template.settings.index | default({}) }}"
+    elk_writer_privs: "{{ elk_es.writer_privileges.body }}"
+    elk_logstash_ready: "{{ (elk_logstash_objects.results[0].resources[0].status.readyReplicas | default(0)) == 1 }}"
+    elk_logstash_service_type: "{{ elk_logstash_objects.results[1].resources[0].spec.type | default('') }}"
+    elk_logstash_health: "{{ (elk_logstash_health_raw.stdout | from_json).status | default('?') if elk_logstash_health_raw.rc == 0 else 'unreachable: ' ~ (elk_logstash_health_raw.stderr | truncate(150)) }}"
+
+- name: Verify pipeline | Require the expected state
+  ansible.builtin.assert:
+    that:
+      - elk_ilm_phases.delete.min_age | default('') == elk_retention_delete_after
+      - elk_ilm_phases.hot.actions.rollover.max_age | default('') == elk_retention_rollover_max_age
+      - elk_template_settings.number_of_replicas | default('') | string == '0'
+      - elk_template_settings.lifecycle.name | default('') == elk_data_stream
+      - elk_es.writer_auth.body.username | default('') == elk_logstash_writer_user
+      - elk_es.writer_auth.body.roles | default([]) == [elk_logstash_writer_role]
+      - elk_writer_privs.cluster.monitor
+      - not elk_writer_privs.cluster.manage
+      - not elk_writer_privs.cluster.manage_security
+      - not elk_writer_privs.cluster.manage_ilm
+      - not elk_writer_privs.cluster.manage_index_templates
+      - elk_writer_privs.index[elk_data_stream].create_doc
+      - not elk_writer_privs.index[elk_data_stream].read
+      - not elk_writer_privs.index[elk_data_stream].write
+      - not elk_writer_privs.index[elk_data_stream].delete
+      - not elk_writer_privs.index[elk_data_stream].delete_index
+      - not elk_writer_privs.index[elk_data_stream].manage
+      - not elk_writer_privs.index['vault-logs'].create_doc
+      - not elk_writer_privs.index['other-logs'].create_doc
+      - not elk_writer_privs.index['.kibana'].read
+      - elk_logstash_ready | bool
+      - elk_logstash_service_type == 'ClusterIP'
+      - elk_logstash_health in ['green', 'yellow']
+    fail_msg: "VERIFY FAILED: see the values in the report below."
+    quiet: true
+  ignore_errors: true
+  register: elk_verify_pipeline_result
+
+# Ingestion and exclusion checks: only meaningful once a collector ships logs.
+- name: Verify pipeline | Ingestion and exclusions
+  when: elk_filebeat_enabled | bool
+  block:
+    - name: Verify pipeline | Count stored, foreign and sensitive documents
+      ansible.builtin.include_tasks:
+        file: es_api.yml
+        apply:
+          tags: [always]
+      loop:
+        - {name: docs_total, method: GET, path: "{{ elk_data_stream }}/_count"}
+        - name: docs_foreign_namespace
+          method: POST
+          path: "{{ elk_data_stream }}/_count"
+          body: {query: {bool: {must_not: [{term: {kubernetes.namespace: "{{ elk_source_namespace }}"}}]}}}
+        - name: docs_sensitive
+          method: POST
+          path: "{{ elk_data_stream }}/_search"
+          body:
+            size: 0
+            track_total_hits: true
+            runtime_mappings:
+              sensitive:
+                type: boolean
+                script:
+                  source: >-
+                    boolean bad = false; def src = params._source;
+                    for (String k : params.keys) { if (src.containsKey(k)) { bad = true; } }
+                    for (String f : params.fields) { def v = src[f];
+                      if (v instanceof String) { String s = ((String) v).toLowerCase();
+                        for (String m : params.markers) { if (s.contains(m)) { bad = true; } } } }
+                    emit(bad);
+                  params:
+                    keys: [cursor, session_id, authorization, cookie, token, password, query, headers]
+                    fields: [message, path, route, stack_trace]
+                    markers: ["?", "hvs.", "cursor=", "session_id", "authorization:", "cookie:", "bearer "]
+            query: {term: {sensitive: true}}
+      loop_control:
+        loop_var: elk_req
+        label: "{{ elk_req.name }}"
+
+    - name: Verify pipeline | Require ingestion without leaks
+      ansible.builtin.assert:
+        that:
+          - elk_es.docs_total.body.count | int > 0
+          - elk_es.docs_foreign_namespace.body.count | int == 0
+          - elk_es.docs_sensitive.body.hits.total.value | int == 0
+        fail_msg: >-
+          VERIFY FAILED: {{ elk_es.docs_total.body.count | default('?') }} documents,
+          {{ elk_es.docs_foreign_namespace.body.count | default('?') }} from outside {{ elk_source_namespace }},
+          {{ elk_es.docs_sensitive.body.hits.total.value | default('?') }} with sensitive content (all but the first must be 0).
+        success_msg: "{{ elk_es.docs_total.body.count }} documents; none from outside {{ elk_source_namespace }}; none with sensitive content"
+      ignore_errors: true
+      register: elk_verify_ingestion_result
+
+- name: Verify pipeline | Report
+  ansible.builtin.debug:
+    msg:
+      - "Retention: rollover {{ elk_ilm_phases.hot.actions.rollover | default({}) }}, delete after {{ elk_ilm_phases.delete.min_age | default('?') }}; template replicas {{ elk_template_settings.number_of_replicas | default('?') }}, policy {{ elk_template_settings.lifecycle.name | default('?') }}"
+      - "Writer {{ elk_es.writer_auth.body.username | default('?') }} roles {{ elk_es.writer_auth.body.roles | default('?') }}: cluster {{ elk_writer_privs.cluster | default({}) }}; {{ elk_data_stream }} {{ elk_writer_privs.index[elk_data_stream] | default({}) }}; other indices {{ elk_writer_privs.index | default({}) | dict2items | rejectattr('key', 'equalto', elk_data_stream) | items2dict }}"
+      - "Logstash: ready={{ elk_logstash_ready }}, health {{ elk_logstash_health }}, Service {{ elk_logstash_service_type }}"
+      - "Filebeat isolation: {{ (('passed: ' ~ (elk_filebeat_can_i.results | length) ~ ' access checks, bindings ' ~ elk_filebeat_bindings) if elk_verify_filebeat_result is succeeded else 'FAILED') if elk_filebeat_enabled | bool else 'not checked (Filebeat disabled)' }}"
+      - "Ingestion: {{ ('checked: ' ~ ('passed' if elk_verify_ingestion_result is succeeded else 'FAILED')) if elk_filebeat_enabled | bool else 'not checked (Filebeat disabled)' }}"
+      - "RESULT: {{ 'VERIFIED' if (elk_verify_pipeline_result is succeeded and (not elk_filebeat_enabled | bool or (elk_verify_filebeat_result is succeeded and elk_verify_ingestion_result is succeeded))) else 'FAILED' }}"
+
+- name: Verify pipeline | Fail the run if a check failed
+  ansible.builtin.fail:
+    msg: "Pipeline verification failed (see the report)."
+  when: >-
+    elk_verify_pipeline_result is failed or
+    (elk_filebeat_enabled | bool and (elk_verify_filebeat_result is failed or elk_verify_ingestion_result is failed))

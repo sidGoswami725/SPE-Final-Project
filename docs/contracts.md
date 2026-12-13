@@ -434,16 +434,28 @@ Credentials** (section 7), never in this repository.
 With `LOG_FORMAT=json`, every log line is one JSON object on stdout:
 
 ```json
-{"ts": "<ISO-8601 UTC timestamp>", "level": "INFO", "service": "ipl-backend",
- "event": "http_request", "method": "GET", "path": "/api/matches/<id>/replay",
- "status": 200, "latency_ms": "<float>", "request_id": "<uuid>", "instance": "<pod name>",
- "git_commit": "<sha>", "model_version": "<bundle version>"}
+{"ts": "<ISO-8601 UTC timestamp, milliseconds, Z>", "level": "INFO", "service": "ipl-backend",
+ "instance": "<pod name>", "git_commit": "<sha>", "logger": "ipl_backend", "event": "http_request",
+ "message": "GET /api/matches/{match_id}/replay 200", "method": "GET",
+ "route": "/api/matches/{match_id}/replay", "path": "/api/matches/<id>/replay",
+ "status": 200, "latency_ms": "<float>", "request_id": "<X-Request-ID from Nginx, or a uuid>",
+ "model_version": "<bundle version>"}
 ```
 
-Additional events: `"model_loaded"` (`model_version`, `feature_version`), `"prediction"` (`match_id`,
-`win_probability`, `latency_ms`), `"replay_served"` (`match_id`, `n_timeline_entries`), and
-`"startup_error"`. Kibana dashboards are built on these field names, so renaming a field is a contract
-change.
+Common to every line: `ts`, `level`, `service`, `instance`, `git_commit`, `logger`, `event`, `message`.
+Additional events: `"model_loaded"` (`model_version`, `feature_version`); `"prediction"` (`prediction_type`,
+`match_id`, `teams`, `venue`, `win_probability`, `model_version`, `latency_ms`, `request_id`; for
+`POST /api/predict` and each Simulated Live start / advance / state); `"replay_served"` (the same fields with
+`n_timeline_entries` instead of `win_probability`; one event per replay, not per ball); `"startup_error"`
+(`component`); and the startup events `matches_loaded`, `simulated_live_loaded`, `simulated_live_unavailable`.
+`latency_ms` of `http_request` is the whole request; that of `prediction` and `replay_served` is the model work.
+Successful `/health` and `/version` requests (probes) are not logged.
+
+Never logged: query strings, request and response bodies, headers, Simulated Live cursors and session ids,
+secrets. `path` only for requests that matched a route. Free-text team and venue names from
+`POST /api/predict` appear only if they are names of loaded matches, otherwise as `"other"`. Details:
+backend/README.md, "Logging". Kibana dashboards are built on these field names, so renaming a field is a
+contract change.
 
 ---
 

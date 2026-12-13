@@ -7,6 +7,7 @@
 | `REPLAY_DATA_DIR` | `<repo>/data/raw/ipl_json`            | Cricsheet JSON files, one match per file        |
 | `GIT_COMMIT`      | unset: reported as null               | Baked into the image by the build (`/version`)  |
 | `BUILD_TIME`      | unset: reported as null               | Baked into the image by the build (`/version`)  |
+| `LOG_FORMAT`      | `json`                                | `json` (one object per line, for ELK) or `text` (local development); `app.observability` |
 
 Simulated Live (`app.simulated_live`):
 
@@ -37,6 +38,7 @@ class Settings:
     model_version: str | None = None
     git_commit: str | None = None
     build_time: str | None = None
+    log_format: str = "json"
     # Simulated Live. Without a data directory it is disabled (its endpoints answer 503).
     simulated_live_data_dir: Path | None = None
     simulation_secret: str | None = field(default=None, repr=False)   # never logged or shown
@@ -52,6 +54,7 @@ class Settings:
             model_version=os.environ.get("MODEL_VERSION") or None,
             git_commit=os.environ.get("GIT_COMMIT") or None,
             build_time=os.environ.get("BUILD_TIME") or None,
+            log_format=(os.environ.get("LOG_FORMAT") or "json").strip().lower(),
             simulated_live_data_dir=Path(os.environ["SIMULATED_LIVE_DATA_DIR"])
             if os.environ.get("SIMULATED_LIVE_DATA_DIR") else None,
             simulation_secret=os.environ.get("SIMULATION_SECRET") or None,

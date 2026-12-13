@@ -1,0 +1,73 @@
+---
+# Remove workloads, KEEPING DATA AND CREDENTIALS (ansible/playbooks/logging.yml --tags remove | remove-pipeline).
+#   elk_remove_scope=all (tag remove)               Filebeat, Logstash, Kibana, Elasticsearch, their Services and
+#                                                   ConfigMaps
+#   elk_remove_scope=pipeline (tag remove-pipeline) Filebeat and Logstash only (Elasticsearch and Kibana stay)
+# Both also remove Filebeat's service account and its Role and RoleBinding in elk_source_namespace (by name:
+# nothing else in that namespace is touched).
+# Never deleted here: the namespace, the Secrets (passwords, keys, certificates), the data volume
+# data-elasticsearch-0 (the StatefulSet's retention policy keeps it) and what lives inside Elasticsearch
+# (indices, retention policy, template, users). A redeploy resumes with the same data and passwords.
+# Deleting all of that is a separate, explicit operation: --tags purge (purge.yml).
+
+- name: Remove | Refuse namespaces that belong to something else
+  ansible.builtin.assert:
+    that:
+      - elk_namespace not in [k8s_namespace, 'vault', 'default', 'kube-system', 'kube-public', 'kube-node-lease']
+      - elk_remove_scope | default('all') in ['all', 'pipeline']
+    fail_msg: "REMOVE REFUSED: elk_namespace '{{ elk_namespace }}' / scope '{{ elk_remove_scope | default('all') }}' not allowed."
+    quiet: true
+
+- name: Remove | Check the Kubernetes Python client
+  ansible.builtin.import_role:
+    name: k8s_preflight
+    tasks_from: python_client
+
+- name: Remove | Check the Kubernetes context
+  ansible.builtin.import_role:
+    name: k8s_preflight
+    tasks_from: context
+
+- name: Remove | Workloads, Services and ConfigMap (namespace, Secrets and data volume kept)
+  kubernetes.core.k8s:
+    state: absent
+    definition: "{{ lookup('ansible.builtin.template', elk_manifest_dir ~ '/' ~ item) }}"
+    kubeconfig: "{{ k8s_kubeconfig }}"
+    context: "{{ k8s_context }}"
+    wait: true
+    wait_timeout: 180
+  loop: "{{ elk_remove_pipeline_manifests + ([] if elk_remove_scope | default('all') == 'pipeline' else elk_remove_core_manifests) }}"
+  vars:
+    # Filebeat first (it reads), then its access (the Role and RoleBinding in the source namespace), then Logstash.
+    elk_remove_pipeline_manifests:
+      - filebeat-deployment.yaml.j2
+      - filebeat-configmap.yaml.j2
+      - filebeat-rolebinding.yaml.j2
+      - filebeat-role.yaml.j2
+      - filebeat-serviceaccount.yaml.j2
+      - logstash-deployment.yaml.j2
+      - logstash-service.yaml.j2
+      - logstash-configmap.yaml.j2
+    elk_remove_core_manifests:
+      - kibana-deployment.yaml.j2
+      - kibana-service.yaml.j2
+      - elasticsearch-statefulset.yaml.j2
+      - elasticsearch-service.yaml.j2
+
+- name: Remove | What is kept
+  kubernetes.core.k8s_info:
+    kind: "{{ item }}"
+    namespace: "{{ elk_namespace }}"
+    kubeconfig: "{{ k8s_kubeconfig }}"
+    context: "{{ k8s_context }}"
+  loop: [Secret, PersistentVolumeClaim]
+  register: elk_kept
+  no_log: true              # Secret objects carry their data; only names are reported below
+
+- name: Remove | Report
+  ansible.builtin.debug:
+    msg:
+      - "Removed: {{ 'Filebeat and Logstash' if elk_remove_scope | default('all') == 'pipeline' else 'Filebeat, Logstash, Kibana and Elasticsearch' }} (workloads, Services, ConfigMaps; Filebeat's service account, Role and RoleBinding)"
+      - "Kept Secrets: {{ elk_kept.results[0].resources | map(attribute='metadata.name') | list }}"
+      - "Kept data volume: {{ elk_kept.results[1].resources | map(attribute='metadata.name') | list }}"
+      - "Redeploy resumes with the same data and passwords. Deleting them: --tags purge -e elk_purge_confirm={{ elk_namespace }}"

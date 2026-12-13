@@ -1,0 +1,67 @@
+// Filebeat CEL program: read the container logs of ONE namespace (state.namespace) through the Kubernetes
+// API (docs/logging.md, "Collector isolation"). Runs every `interval`. Per run:
+//   1. list the pods of state.namespace;
+//   2. for each started container, GET .../pods/<pod>/log?timestamps=true, from the last line already read
+//      (state.cursor.since["<pod>/<container>"]) or, the first time, the last initial_tail_lines lines;
+//   3. emit one event per new line: message, the line's timestamp (ipl.line_ts) and kubernetes.namespace /
+//      pod.name / container.name taken from the API object.
+// The bearer token is added to every request by auth.file (re-read from the rotating projected token file);
+// it never appears in state, events or logs. The service account may read pods and pod logs in this one
+// namespace only (Role in that namespace): any other namespace is refused by the API server.
+// The return value becomes the next run's state, so the configuration fields are carried forward (state.with).
+state.url.trim_suffix("/").as(base,
+  get(base + "/api/v1/namespaces/" + state.namespace + "/pods").as(list,
+    (list.StatusCode != 200) ?
+      state.with({
+        "events": [{"error": {"message": "listing pods in namespace " + state.namespace + " failed: HTTP " + string(list.StatusCode)}}],
+        "want_more": false,
+      })
+    :
+      ((has(state.cursor) && has(state.cursor.since)) ? state.cursor.since : {}).as(since,
+        list.Body.decode_json().items.filter(p,
+          p.metadata.namespace == state.namespace && has(p.status.containerStatuses)
+        ).map(p,
+          p.status.containerStatuses.filter(cs, has(cs.state.running) || has(cs.state.terminated)).map(cs, {
+            "ns": p.metadata.namespace,
+            "pod": p.metadata.name,
+            "container": cs.name,
+            "key": p.metadata.name + "/" + cs.name,
+          })
+        ).flatten().map(t,
+          get(
+            base + "/api/v1/namespaces/" + t.ns + "/pods/" + t.pod + "/log?container=" + t.container +
+            "&timestamps=true&limitBytes=" + state.limit_bytes +
+            ((t.key in since) ? "&sinceTime=" + since[t.key] : "&tailLines=" + state.initial_tail_lines)
+          ).as(r,
+            (r.StatusCode != 200) ?
+              {"key": t.key, "last": (t.key in since) ? since[t.key] : "", "events": []}
+            :
+              // Complete lines only: a body cut by limitBytes ends without a newline; that line is read
+              // again in full on the next run.
+              string(r.Body).as(body, body.substring(0, body.last_index("\n") + 1)).split("\n").map(l,
+                l.split_n(" ", 2)
+              ).filter(e,
+                size(e) == 2 &&
+                e[0].matches("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z$") &&
+                (!(t.key in since) || timestamp(e[0]) > timestamp(since[t.key]))
+              ).as(entries, {
+                "key": t.key,
+                "last": (size(entries) > 0) ? entries[size(entries) - 1][0] : ((t.key in since) ? since[t.key] : ""),
+                "events": entries.map(e, {
+                  "message": e[1],
+                  "ipl": {"line_ts": e[0]},
+                  "kubernetes": {"namespace": t.ns, "pod": {"name": t.pod}, "container": {"name": t.container}},
+                }),
+              })
+          )
+        ).as(results, state.with({
+          "events": results.map(x, x.events).flatten(),
+          "cursor": {"since": zip(
+            results.filter(x, x.last != "").map(x, x.key),
+            results.filter(x, x.last != "").map(x, x.last)
+          )},
+          "want_more": false,
+        }))
+      )
+  )
+)

@@ -1,0 +1,63 @@
+---
+# What may Filebeat's service account do? Read-only; used by the pipeline stage (after creating the account, Role
+# and RoleBinding, BEFORE the Filebeat pod exists) and by verify-pipeline.
+#   - SubjectAccessReviews through `kubectl auth can-i --as=<service account>`: the API server answers for the
+#     account together with its groups (system:serviceaccounts, system:serviceaccounts:<namespace>,
+#     system:authenticated), so a grant to one of those groups is caught too.
+#   - Every RoleBinding and ClusterRoleBinding that names the account, or one of its service-account groups
+#     (bindings of system:service-account-issuer-discovery, which only serves the public OIDC keys, excepted).
+# Sets elk_filebeat_access_wrong (checks answered differently than expected), elk_filebeat_bindings
+# ("<kind> in <namespace>", joined) and elk_filebeat_group_bindings (joined with "; ", empty if none).
+
+# An answer can lag a moment behind a RoleBinding that was just created; each check is retried briefly.
+- name: Filebeat access | SubjectAccessReviews for the service account
+  ansible.builtin.command:
+    argv: "{{ ['kubectl', '--context', k8s_context, 'auth', 'can-i', item.verb, item.resource]
+              + (['--subresource=' ~ item.sub] if item.sub | default('') else [])
+              + (['--all-namespaces'] if item.ns == '*' else ([] if item.ns == '' else ['-n', item.ns]))
+              + ['--as=system:serviceaccount:' ~ elk_namespace ~ ':' ~ elk_filebeat_service_account] }}"
+  loop: "{{ elk_filebeat_access_checks }}"
+  loop_control:
+    label: "{{ item.verb }} {{ item.resource }}{{ '/' ~ item.sub if item.sub | default('') else '' }} in {{ item.ns or 'cluster' }}: expect {{ 'yes' if item.allowed else 'no' }}"
+  register: elk_filebeat_can_i
+  changed_when: false
+  failed_when: false        # "no" exits 1; judged below
+  until: (item.allowed and elk_filebeat_can_i.stdout is match('^yes$')) or (not item.allowed and elk_filebeat_can_i.stdout is match('^no($|\s)'))
+  retries: 3
+  delay: 2
+
+- name: Filebeat access | Every RoleBinding and ClusterRoleBinding
+  kubernetes.core.k8s_info:
+    kind: "{{ item }}"
+    kubeconfig: "{{ k8s_kubeconfig }}"
+    context: "{{ k8s_context }}"
+  loop: [RoleBinding, ClusterRoleBinding]
+  register: elk_all_bindings
+
+- name: Filebeat access | Summary
+  ansible.builtin.set_fact:
+    elk_filebeat_access_wrong: "{{ (elk_filebeat_can_i.results | selectattr('item.allowed', 'equalto', true) | rejectattr('stdout', 'match', '^yes$') | map(attribute='item') | list) + (elk_filebeat_can_i.results | selectattr('item.allowed', 'equalto', false) | rejectattr('stdout', 'match', '^no($|\\s)') | map(attribute='item') | list) }}"
+    # "<kind> in <namespace>" for every binding with a subject equal to the service account (kind, name,
+    # namespace compared; other subject fields ignored), joined into one string.
+    elk_filebeat_bindings: >-
+      {%- set found = [] -%}
+      {%- for b in elk_all_bindings.results[0].resources + elk_all_bindings.results[1].resources -%}
+      {%- for s in b.subjects | default([], true) -%}
+      {%- if s.kind == 'ServiceAccount' and s.name == elk_filebeat_service_account and s.namespace | default('') == elk_namespace -%}
+      {%- set _ = found.append(b.kind ~ ' in ' ~ (b.metadata.namespace | default('(cluster)'))) -%}
+      {%- endif -%}
+      {%- endfor -%}
+      {%- endfor -%}
+      {{ found | join(', ') }}
+    # Bindings that grant something to every service account, or to every one in elk_namespace.
+    elk_filebeat_group_bindings: >-
+      {%- set found = [] -%}
+      {%- for b in elk_all_bindings.results[0].resources + elk_all_bindings.results[1].resources -%}
+      {%- for s in b.subjects | default([], true) -%}
+      {%- if s.kind == 'Group' and s.name in ['system:serviceaccounts', 'system:serviceaccounts:' ~ elk_namespace]
+            and b.roleRef.name not in ['system:service-account-issuer-discovery'] -%}
+      {%- set _ = found.append(b.kind ~ ' ' ~ b.metadata.name ~ ' -> ' ~ b.roleRef.kind ~ ' ' ~ b.roleRef.name ~ ' for ' ~ s.name) -%}
+      {%- endif -%}
+      {%- endfor -%}
+      {%- endfor -%}
+      {{ found | join('; ') }}

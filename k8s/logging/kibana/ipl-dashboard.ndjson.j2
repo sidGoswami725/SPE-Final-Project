@@ -1,0 +1,18 @@
+{#- Kibana saved-object import file (NDJSON, one object per line) generated from ipl-dashboard.yml:
+    json_attributes are stored by Kibana as JSON strings; search_source becomes
+    kibanaSavedObjectMeta.searchSourceJSON with a reference to the data view. -#}
+{%- set src = lookup('ansible.builtin.file', elk_manifest_dir ~ '/kibana/ipl-dashboard.yml') | from_yaml -%}
+{%- for o in src.objects -%}
+{%-   set json_attrs = o.json_attributes | default({}) -%}
+{%-   set attrs = o.attributes | combine(dict(json_attrs.keys() | zip(json_attrs.values() | map('to_json')))) -%}
+{%-   set refs = o.references | default([]) -%}
+{%-   if o.search_source is defined -%}
+{%-     if o.type == 'visualization' -%}
+{%-       set attrs = attrs | combine({'kibanaSavedObjectMeta': {'searchSourceJSON': (o.search_source | combine({'indexRefName': 'kibanaSavedObjectMeta.searchSourceJSON.index'})) | to_json}}) -%}
+{%-       set refs = refs + [{'name': 'kibanaSavedObjectMeta.searchSourceJSON.index', 'type': 'index-pattern', 'id': src.data_view_id}] -%}
+{%-     else -%}
+{%-       set attrs = attrs | combine({'kibanaSavedObjectMeta': {'searchSourceJSON': o.search_source | to_json}}) -%}
+{%-     endif -%}
+{%-   endif -%}
+{{ {'type': o.type, 'id': o.id, 'attributes': attrs, 'references': refs, 'typeMigrationVersion': o.typeMigrationVersion} | to_json }}
+{% endfor -%}

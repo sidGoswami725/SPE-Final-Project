@@ -1,0 +1,23 @@
+---
+# All stages in order (ansible/playbooks/logging.yml runs the same stages one at a time with tags; removal is
+# remove.yml, purge is purge.yml, neither is part of this file).
+- name: ELK | Elasticsearch
+  ansible.builtin.import_tasks: elasticsearch.yml
+
+- name: ELK | Verify Elasticsearch
+  ansible.builtin.import_tasks: verify_elasticsearch.yml
+
+- name: ELK | Kibana
+  ansible.builtin.import_tasks: kibana.yml
+
+- name: ELK | Verify Kibana
+  ansible.builtin.import_tasks: verify_kibana.yml
+
+- name: ELK | Pipeline
+  ansible.builtin.import_tasks: pipeline.yml
+
+- name: ELK | Verify pipeline
+  ansible.builtin.import_tasks: verify_pipeline.yml
+
+- name: ELK | Dashboard
+  ansible.builtin.import_tasks: dashboard.yml

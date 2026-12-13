@@ -1,0 +1,60 @@
+---
+# Memory check before a stage first creates its workload (imported with vars elk_gate_stage, elk_gate_kind,
+# elk_gate_name). Reads Windows' available memory through WSL interop and the Docker Desktop VM's MemAvailable
+# (WSL 2 distributions share one VM, so /proc/meminfo here is the VM's), and refuses below the thresholds in
+# elk_memory_gates. Read-only. Skipped when the workload already exists (a re-run adds no memory).
+
+- name: "Memory {{ elk_gate_stage }} | Is the workload already deployed?"
+  kubernetes.core.k8s_info:
+    kind: "{{ elk_gate_kind }}"
+    namespace: "{{ elk_namespace }}"
+    name: "{{ elk_gate_name }}"
+    kubeconfig: "{{ k8s_kubeconfig }}"
+    context: "{{ k8s_context }}"
+  register: elk_gate_existing
+
+- name: "Memory {{ elk_gate_stage }} | Check before the first deploy"
+  when: elk_gate_existing.resources | length == 0
+  block:
+    - name: "Memory {{ elk_gate_stage }} | Available memory in the Docker Desktop VM (MiB)"
+      ansible.builtin.command:
+        argv: [awk, "/^MemAvailable:/ {print int($2 / 1024)}", /proc/meminfo]
+      register: elk_gate_vm
+      changed_when: false
+
+    - name: "Memory {{ elk_gate_stage }} | Available memory in Windows (MiB, through WSL interop)"
+      ansible.builtin.command:
+        argv: ["{{ elk_windows_powershell }}", -NoProfile, -NonInteractive, -Command,
+               "[int](Get-CimInstance Win32_PerfFormattedData_PerfOS_Memory).AvailableMBytes"]
+      register: elk_gate_windows
+      changed_when: false
+      failed_when: false        # judged below: an unreadable value refuses the stage
+
+    - name: "Memory {{ elk_gate_stage }} | Values"
+      ansible.builtin.set_fact:
+        elk_gate_vm_mib: "{{ elk_gate_vm.stdout | trim | int }}"
+        elk_gate_windows_mib: "{{ (elk_gate_windows.stdout | default('') | trim) if (elk_gate_windows.rc | default(1)) == 0 else 'unreadable' }}"
+        elk_gate_min: "{{ elk_memory_gates[elk_gate_stage] }}"
+
+    - name: "Memory {{ elk_gate_stage }} | Require enough free memory"
+      ansible.builtin.assert:
+        that:
+          - elk_gate_windows_mib is match('^[0-9]+$')
+          - elk_gate_windows_mib | int >= elk_gate_min.windows_min_mib | int
+          - elk_gate_vm_mib | int >= elk_gate_min.vm_min_mib | int
+        fail_msg: >-
+          DEPLOY REFUSED ({{ elk_gate_stage }}): Windows has {{ elk_gate_windows_mib }} MiB available (minimum
+          {{ elk_gate_min.windows_min_mib }}), the Docker Desktop VM {{ elk_gate_vm_mib }} MiB (minimum
+          {{ elk_gate_min.vm_min_mib }}). Close applications and retry; nothing was changed. Knowing the risk:
+          -e elk_skip_memory_check=true.
+        success_msg: >-
+          {{ elk_gate_stage }}: Windows {{ elk_gate_windows_mib }} MiB available (minimum
+          {{ elk_gate_min.windows_min_mib }}), VM {{ elk_gate_vm_mib }} MiB (minimum {{ elk_gate_min.vm_min_mib }})
+      when: not elk_skip_memory_check | bool
+
+    - name: "Memory {{ elk_gate_stage }} | Check skipped on request"
+      ansible.builtin.debug:
+        msg: >-
+          MEMORY CHECK SKIPPED (elk_skip_memory_check=true): Windows {{ elk_gate_windows_mib }} MiB, VM
+          {{ elk_gate_vm_mib }} MiB available.
+      when: elk_skip_memory_check | bool

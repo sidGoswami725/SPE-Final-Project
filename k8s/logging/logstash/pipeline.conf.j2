@@ -1,0 +1,83 @@
+# Logstash pipeline "main" (docs/logging.md, "What is stored"). Rendered by Ansible into the ConfigMap logstash.
+#   collector ──TLS (own CA)──► beats input :{{ elk_logstash_beats_port }} ──► filters ──HTTPS, logstash_writer──► data stream {{ elk_data_stream }}
+# The collector (Filebeat, k8s/logging/filebeat/ipl-pod-logs.cel) sets [kubernetes][namespace],
+# [kubernetes][pod][name], [kubernetes][container][name], [message] (the raw line) and [ipl][line_ts] (the
+# line's timestamp from the container runtime); every other field it sends is discarded by the allow-list in
+# sanitize.rb.
+# No secret in this file: the writer password comes from the environment (Secret {{ elk_logstash_credentials_secret }}).
+
+input {
+  beats {
+    port => {{ elk_logstash_beats_port }}
+    ssl_enabled => true
+    ssl_certificate => "/usr/share/logstash/config/beats-tls/tls.crt"
+    ssl_key => "/usr/share/logstash/config/beats-tls/tls.key"
+    ssl_client_authentication => "none"
+  }
+}
+
+filter {
+  # Second line of defence behind the collector: only namespace {{ elk_source_namespace }}. Events from any other
+  # namespace (vault included) or without a namespace are dropped before anything is stored.
+  if [kubernetes][namespace] != "{{ elk_source_namespace }}" {
+    drop { }
+  }
+
+  # Stable document ID from the raw line and its runtime timestamp (nanoseconds): a line sent twice (collector
+  # restart, overlapping read) is stored once.
+  fingerprint {
+    source => ["[kubernetes][pod][name]", "[kubernetes][container][name]", "[ipl][line_ts]", "message"]
+    concatenate_sources => true
+    method => "SHA256"
+    target => "[@metadata][doc_id]"
+  }
+
+  # The line's own time as @timestamp (cut to milliseconds); a backend JSON line's "ts" replaces it below.
+  if [ipl][line_ts] {
+    mutate { copy => { "[ipl][line_ts]" => "[@metadata][line_ts]" } }
+    mutate { gsub => ["[@metadata][line_ts]", "(\.\d{3})\d*Z$", "\1Z"] }
+    date {
+      match => ["[@metadata][line_ts]", "ISO8601"]
+      target => "@timestamp"
+    }
+  }
+
+  # Backend lines are JSON objects (docs/contracts.md section 6); other lines stay plain text.
+  if [message] =~ /^\s*\{/ {
+    json {
+      source => "message"
+      target => "[@metadata][app]"
+      skip_on_invalid_json => true
+    }
+  }
+
+  # Allow-list, query-string removal, token redaction, length cut.
+  ruby {
+    path => "/usr/share/logstash/scripts/sanitize.rb"
+    script_params => { "max_message_chars" => {{ elk_logstash_max_message_chars }} }
+  }
+
+  # The application's own timestamp, when it sent one.
+  date {
+    match => ["[@metadata][ts]", "ISO8601"]
+    target => "@timestamp"
+  }
+}
+
+output {
+  elasticsearch {
+    hosts => ["https://elasticsearch.{{ elk_namespace }}.svc:{{ elk_es_port }}"]
+    user => "{{ elk_logstash_writer_user }}"
+    password => "${LOGSTASH_WRITER_PASSWORD}"
+    ssl_enabled => true
+    ssl_certificate_authorities => ["/usr/share/logstash/config/es-ca/ca.crt"]
+    ssl_verification_mode => "full"
+    index => "{{ elk_data_stream }}"
+    action => "create"
+    document_id => "%{[@metadata][doc_id]}"
+    data_stream => false
+    manage_template => false
+    ilm_enabled => false
+    silence_errors_in_log => ["version_conflict_engine_exception"]
+  }
+}

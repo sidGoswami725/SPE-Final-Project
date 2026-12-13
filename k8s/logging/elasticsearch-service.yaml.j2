@@ -1,0 +1,45 @@
+# Elasticsearch Services (docs/logging.md). ClusterIP only: reachable inside the cluster and, from this PC,
+# through scripts/logging-port-forward.sh on 127.0.0.1. Never a LoadBalancer (Docker Desktop binds those to
+# every interface, i.e. the LAN).
+#   elasticsearch           the address clients use: https://elasticsearch.{{ elk_namespace }}.svc:9200
+#   elasticsearch-headless  the StatefulSet's governing Service (stable pod DNS name)
+apiVersion: v1
+kind: Service
+metadata:
+  name: elasticsearch
+  namespace: {{ elk_namespace }}
+  labels:
+    app.kubernetes.io/name: elasticsearch
+    app.kubernetes.io/component: logging
+    app.kubernetes.io/part-of: ipl-win-predictor
+    app.kubernetes.io/managed-by: ansible
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: elasticsearch
+  ports:
+    - name: https
+      port: {{ elk_es_port }}
+      targetPort: https
+      protocol: TCP
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: elasticsearch-headless
+  namespace: {{ elk_namespace }}
+  labels:
+    app.kubernetes.io/name: elasticsearch
+    app.kubernetes.io/component: logging
+    app.kubernetes.io/part-of: ipl-win-predictor
+    app.kubernetes.io/managed-by: ansible
+spec:
+  type: ClusterIP
+  clusterIP: None
+  selector:
+    app.kubernetes.io/name: elasticsearch
+  ports:
+    - name: https
+      port: {{ elk_es_port }}
+      targetPort: https
+      protocol: TCP

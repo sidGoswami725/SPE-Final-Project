@@ -1,0 +1,100 @@
+---
+# Centralized logging (docs/logging.md): Elasticsearch, Kibana, Logstash and Filebeat in namespace 'logging',
+# deployed one stage at a time. Filebeat reads namespace ipl's logs through the Kubernetes API (read-only Role in
+# ipl).
+#
+# Run from WSL with the project virtualenv and an explicit config:
+#   ANSIBLE_CONFIG=ansible/ansible.cfg /root/.venvs/spe-ansible/bin/ansible-playbook \
+#     ansible/playbooks/logging.yml --tags <stage>[,<stage>...]
+#
+# Every stage must be named with --tags; without tags this playbook only prints this usage.
+#   elasticsearch          memory check; namespace; Secrets (first run only); Services; StatefulSet + data volume
+#   verify-elasticsearch   401 without credentials, TLS, version, health, Watcher/ML off, ClusterIP, volume bound
+#   kibana                 memory check; kibana_system password; Service; Deployment (waits until Available)
+#   verify-kibana          status available, kibana_system with full TLS verification, ClusterIP
+#   pipeline               memory check; retention policy, index template, writer role/user; Logstash; Filebeat
+#   verify-pipeline        template/policy, writer privileges, Logstash health, Filebeat isolation, ingestion
+#   dashboard              imports the Kibana dashboard (overwrites the same objects by id)
+#   remove                 removes all workloads; KEEPS namespace, Secrets and data volume
+#   remove-pipeline        removes Filebeat (and its Role/RoleBinding in ipl) and Logstash; keeps the rest
+#   purge                  DELETES the namespace with all data and Secrets; needs -e elk_purge_confirm=logging
+#
+# Normal stages never delete data or regenerate existing Secrets. Never prints secret values; every task that
+# handles one has no_log. Outside the 'logging' namespace only Filebeat's read-only Role and RoleBinding in 'ipl'
+# are created (and removed again by remove, remove-pipeline and purge).
+
+- name: Centralized logging
+  hosts: localhost
+  gather_facts: false
+
+  tasks:
+    - name: Usage (no stage selected)
+      ansible.builtin.debug:
+        msg: >-
+          Nothing done. Choose stages with --tags: elasticsearch, verify-elasticsearch, kibana, verify-kibana,
+          pipeline, verify-pipeline, dashboard; teardown: remove, remove-pipeline; destructive: purge
+          (-e elk_purge_confirm=logging). See docs/logging.md.
+
+    - name: Elasticsearch
+      ansible.builtin.import_role:
+        name: elk
+        tasks_from: elasticsearch
+      tags: [never, elasticsearch]
+
+    - name: Verify Elasticsearch
+      ansible.builtin.import_role:
+        name: elk
+        tasks_from: verify_elasticsearch
+      tags: [never, verify-elasticsearch]
+
+    - name: Kibana
+      ansible.builtin.import_role:
+        name: elk
+        tasks_from: kibana
+      tags: [never, kibana]
+
+    - name: Verify Kibana
+      ansible.builtin.import_role:
+        name: elk
+        tasks_from: verify_kibana
+      tags: [never, verify-kibana]
+
+    - name: Pipeline (Logstash and Filebeat)
+      ansible.builtin.import_role:
+        name: elk
+        tasks_from: pipeline
+      tags: [never, pipeline]
+
+    - name: Verify pipeline
+      ansible.builtin.import_role:
+        name: elk
+        tasks_from: verify_pipeline
+      tags: [never, verify-pipeline]
+
+    - name: Dashboard
+      ansible.builtin.import_role:
+        name: elk
+        tasks_from: dashboard
+      tags: [never, dashboard]
+
+    - name: Remove workloads (data and Secrets kept)
+      ansible.builtin.import_role:
+        name: elk
+        tasks_from: remove
+      vars:
+        elk_remove_scope: all
+      tags: [never, remove]
+
+    - name: Remove Filebeat and Logstash only (everything else kept)
+      ansible.builtin.import_role:
+        name: elk
+        tasks_from: remove
+      vars:
+        elk_remove_scope: pipeline
+      tags: [never, remove-pipeline]
+
+    - name: Purge (destructive, explicit confirmation required)
+      ansible.builtin.import_role:
+        name: elk
+        tasks_from: purge
+      tags: [never, purge]

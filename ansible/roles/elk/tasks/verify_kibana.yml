@@ -1,0 +1,63 @@
+---
+# Read-only checks of stage 2: Kibana reports "available", runs as kibana_system against verified TLS (its
+# configuration), and its Service is ClusterIP. The request runs with curl inside the Elasticsearch pod;
+# credentials go on stdin.
+
+- name: Verify Kibana | Load the credentials
+  ansible.builtin.import_tasks: credentials.yml
+
+- name: Verify Kibana | Status with credentials (request on stdin)
+  ansible.builtin.command:
+    argv: [kubectl, --context, "{{ k8s_context }}", -n, "{{ elk_namespace }}", exec, -i, elasticsearch-0,
+           -c, elasticsearch, --,
+           curl, -sS, --fail, -K, -, "http://kibana.{{ elk_namespace }}.svc:{{ elk_kibana_port }}/api/status"]
+    stdin: |
+      user = "elastic:{{ elk_elastic_password }}"
+  register: elk_kibana_status
+  changed_when: false
+  failed_when: false        # judged below, so that a failure shows its reason (this output is hidden)
+  no_log: true
+
+- name: Verify Kibana | Deployment and Service
+  kubernetes.core.k8s_info:
+    kind: "{{ item }}"
+    namespace: "{{ elk_namespace }}"
+    name: kibana
+    kubeconfig: "{{ k8s_kubeconfig }}"
+    context: "{{ k8s_context }}"
+  loop: [Deployment, Service]
+  register: elk_kibana_objects
+
+- name: Verify Kibana | Summarise
+  ansible.builtin.set_fact:
+    elk_kibana: "{{ (elk_kibana_status.stdout | from_json) if elk_kibana_status.rc == 0 else {} }}"
+    elk_kibana_error: "{{ '' if elk_kibana_status.rc == 0 else (elk_kibana_status.stderr | truncate(200)) }}"
+    # Plain values only (entries from Secrets have no "value" and are skipped).
+    elk_kibana_env: "{{ (elk_kibana_objects.results[0].resources[0].spec.template.spec.containers[0].env | default([]))
+                        | selectattr('value', 'defined') | items2dict(key_name='name', value_name='value') }}"
+    elk_kibana_service_type: "{{ elk_kibana_objects.results[1].resources[0].spec.type | default('') }}"
+
+- name: Verify Kibana | Require the expected state
+  ansible.builtin.assert:
+    that:
+      - elk_kibana.status.overall.level | default('') == 'available'
+      - elk_kibana_env.ELASTICSEARCH_USERNAME | default('') == 'kibana_system'
+      - elk_kibana_env.ELASTICSEARCH_SSL_VERIFICATIONMODE | default('') == 'full'
+      - elk_kibana_service_type == 'ClusterIP'
+    fail_msg: "VERIFY FAILED: see the values in the report below."
+    quiet: true
+  ignore_errors: true
+  register: elk_verify_kibana_result
+
+- name: Verify Kibana | Report
+  ansible.builtin.debug:
+    msg:
+      - "Kibana {{ elk_kibana.version.number | default('?') }}: {{ elk_kibana.status.overall.level | default('?') }}{{ (': ' ~ elk_kibana_error) if elk_kibana_error else '' }}"
+      - "Connects as {{ elk_kibana_env.ELASTICSEARCH_USERNAME | default('?') }}, TLS verification {{ elk_kibana_env.ELASTICSEARCH_SSL_VERIFICATIONMODE | default('?') }}; Service {{ elk_kibana_service_type }}"
+      - "Access: bash scripts/logging-port-forward.sh, then http://127.0.0.1:{{ elk_kibana_port }} (user elastic)"
+      - "RESULT: {{ 'VERIFIED' if elk_verify_kibana_result is succeeded else 'FAILED' }}"
+
+- name: Verify Kibana | Fail the run if a check failed
+  ansible.builtin.fail:
+    msg: "Kibana verification failed (see the report)."
+  when: elk_verify_kibana_result is failed

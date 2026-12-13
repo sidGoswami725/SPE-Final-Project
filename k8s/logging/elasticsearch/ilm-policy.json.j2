@@ -1,0 +1,25 @@
+{
+  "policy": {
+    "_meta": {
+      "description": "{{ elk_data_stream }}: new backing index daily or at {{ elk_retention_rollover_max_size }}, deleted {{ elk_retention_delete_after }} after rollover (docs/logging.md)",
+      "managed_by": "ansible"
+    },
+    "phases": {
+      "hot": {
+        "min_age": "0ms",
+        "actions": {
+          "rollover": {
+            "max_age": "{{ elk_retention_rollover_max_age }}",
+            "max_primary_shard_size": "{{ elk_retention_rollover_max_size }}"
+          }
+        }
+      },
+      "delete": {
+        "min_age": "{{ elk_retention_delete_after }}",
+        "actions": {
+          "delete": {}
+        }
+      }
+    }
+  }
+}
