@@ -1,0 +1,86 @@
+---
+# Deploy the development-mode Vault: namespace, root-token Secret, Service (ClusterIP), Deployment.
+# Idempotent. Does not touch the application namespace.
+
+- name: Deploy | Check the Kubernetes Python client
+  ansible.builtin.import_role:
+    name: k8s_preflight
+    tasks_from: python_client
+
+- name: Deploy | Check the Kubernetes context
+  ansible.builtin.import_role:
+    name: k8s_preflight
+    tasks_from: context
+
+- name: Deploy | Root-only directory for the Vault credentials
+  ansible.builtin.file:
+    path: "{{ vault_local_dir }}"
+    state: directory
+    mode: "0700"
+
+# The password lookup creates each file once (random value) and reads it afterwards; the directory is
+# 0700, and the files are tightened to 0600 right after.
+- name: Deploy | Generate the dev root token once (value not shown)
+  ansible.builtin.set_fact:
+    vault_root_token: "{{ lookup('ansible.builtin.password', vault_root_token_file, length=40, chars=['ascii_letters', 'digits']) }}"
+  no_log: true
+
+- name: Deploy | Restrict the root token file
+  ansible.builtin.file:
+    path: "{{ vault_root_token_file }}"
+    mode: "0600"
+
+- name: Deploy | Namespace
+  kubernetes.core.k8s:
+    state: present
+    apply: true
+    definition: "{{ lookup('ansible.builtin.template', vault_manifest_dir ~ '/namespace.yaml.j2') }}"
+    kubeconfig: "{{ k8s_kubeconfig }}"
+    context: "{{ k8s_context }}"
+
+# Not "apply": client-side apply would copy the value into the last-applied-configuration annotation.
+- name: Deploy | Root token Secret (output hidden)
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Secret
+      type: Opaque
+      metadata:
+        name: "{{ vault_root_secret_name }}"
+        namespace: "{{ vault_namespace }}"
+        labels:
+          app.kubernetes.io/name: vault
+          app.kubernetes.io/part-of: ipl-win-predictor
+          app.kubernetes.io/managed-by: ansible
+      data:
+        token: "{{ vault_root_token | b64encode }}"
+    kubeconfig: "{{ k8s_kubeconfig }}"
+    context: "{{ k8s_context }}"
+  register: vault_root_secret_apply
+  no_log: true
+
+- name: Deploy | Service and Deployment
+  kubernetes.core.k8s:
+    state: present
+    apply: true
+    definition: "{{ lookup('ansible.builtin.template', vault_manifest_dir ~ '/' ~ item) }}"
+    kubeconfig: "{{ k8s_kubeconfig }}"
+    context: "{{ k8s_context }}"
+    wait: "{{ item == 'deployment.yaml.j2' }}"
+    wait_condition:
+      type: Available
+      status: "True"
+    wait_timeout: 180
+  loop:
+    - service.yaml.j2
+    - deployment.yaml.j2
+  register: vault_apply
+
+- name: Deploy | Report
+  ansible.builtin.debug:
+    msg:
+      - "Vault {{ vault_image }} in namespace '{{ vault_namespace }}' (development mode, in-memory, ClusterIP only)"
+      - "Root token Secret {{ vault_root_secret_name }}: {{ 'created/updated' if vault_root_secret_apply.changed else 'unchanged' }}; value not shown"
+      - "{{ vault_apply.results | map(attribute='item') | zip(vault_apply.results | map(attribute='changed')) | map('join', ': changed=') | list }}"
+      - "Next: keep 'bash scripts/vault-port-forward.sh' running (127.0.0.1:{{ vault_port }} only), then the configure/seed/verify tags."

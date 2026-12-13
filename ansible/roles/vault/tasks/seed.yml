@@ -1,0 +1,119 @@
+---
+# Seed the two secrets Jenkins reads (KV v2), written only when missing or different. Values are never shown.
+#   secret/ipl/app/simulation  SIMULATION_SECRET: the existing value (SIMULATION_SECRET env var, else the
+#                              root-only file simulation_secret_file); refused if it differs from the
+#                              secret the running backend uses (this playbook never rotates it)
+#   secret/ipl/ci/dockerhub    username (vault_dockerhub_username) and token (DOCKERHUB_TOKEN env var only;
+#                              kept unchanged when the variable is not set; a double paste is rejected
+#                              before anything is written)
+#   secret/ipl/elk/kibana      reserved for Task 8: not written here
+
+- name: Seed | Connect
+  ansible.builtin.import_tasks: connect.yml
+
+# Checked before anything is written, so a rejected token changes nothing.
+- name: Seed | Read DOCKERHUB_TOKEN from the environment
+  ansible.builtin.set_fact:
+    vault_dockerhub_token: "{{ lookup('ansible.builtin.env', 'DOCKERHUB_TOKEN') }}"
+  no_log: true
+
+# A double paste (the token twice in a row) was once stored and failed at docker login. The assertion text
+# and the message name only variables, never the value.
+- name: Seed | Reject a Docker Hub token that was pasted twice
+  ansible.builtin.assert:
+    that:
+      - vault_dockerhub_token | regex_findall('dckr_pat_') | length <= 1
+      - >-
+        (vault_dockerhub_token | length) % 2 == 1 or
+        vault_dockerhub_token[:(vault_dockerhub_token | length) // 2] != vault_dockerhub_token[(vault_dockerhub_token | length) // 2:]
+    fail_msg: >-
+      SEED FAILED: DOCKERHUB_TOKEN looks like the token pasted twice (the dckr_pat_ prefix appears more than
+      once, or it consists of two identical halves). Nothing was written; re-run seed and paste the token once.
+    success_msg: "DOCKERHUB_TOKEN passed the double-paste check (value not shown)"
+    quiet: true
+  when: vault_dockerhub_token | length > 0
+
+# --- Simulation secret ----------------------------------------------------------------------------------
+- name: Seed | Read and check SIMULATION_SECRET from its existing source
+  ansible.builtin.import_role:
+    name: k8s_preflight
+    tasks_from: secret_source
+
+- name: Seed | Read the secret hash recorded on the running backend
+  kubernetes.core.k8s_info:
+    kind: Deployment
+    name: "{{ ipl_components.backend.name }}"
+    namespace: "{{ k8s_namespace }}"
+    kubeconfig: "{{ k8s_kubeconfig }}"
+    context: "{{ k8s_context }}"
+  register: vault_backend_info
+
+- name: Seed | Refuse a SIMULATION_SECRET that differs from the running backend's
+  ansible.builtin.assert:
+    that:
+      - vault_backend_hash | length == 0 or vault_backend_hash == simulation_secret_sha256
+    fail_msg: >-
+      SEED FAILED: the SIMULATION_SECRET {{ preflight_secret_summary }} differs from the secret the running
+      backend uses. Vault must hold the same value; nothing was written.
+    success_msg: "SIMULATION_SECRET {{ preflight_secret_summary }} matches the running backend"
+    quiet: true
+  vars:
+    vault_backend_hash: >-
+      {{ (vault_backend_info.resources | first | default({})).spec.template.metadata.annotations['ipl-win-predictor/simulation-secret-sha256']
+         | default('') if vault_backend_info.resources | length > 0 else '' }}
+
+- name: Seed | Read {{ vault_kv_mount }}/{{ vault_simulation_path }}
+  ansible.builtin.uri:
+    url: "{{ vault_addr }}/v1/{{ vault_kv_mount }}/data/{{ vault_simulation_path }}"
+    headers: {X-Vault-Token: "{{ vault_root_token }}"}
+    status_code: [200, 404]
+  register: vault_simulation_current
+  no_log: true
+
+- name: Seed | Write {{ vault_kv_mount }}/{{ vault_simulation_path }} (value not shown)
+  ansible.builtin.uri:
+    url: "{{ vault_addr }}/v1/{{ vault_kv_mount }}/data/{{ vault_simulation_path }}"
+    method: POST
+    headers: {X-Vault-Token: "{{ vault_root_token }}"}
+    body_format: json
+    body: {data: {SIMULATION_SECRET: "{{ simulation_secret_value }}"}}
+    status_code: [200, 204]
+  when: >-
+    vault_simulation_current.status == 404 or
+    (vault_simulation_current.json.data.data | default({}, true)).SIMULATION_SECRET | default('') != simulation_secret_value
+  changed_when: true
+  register: vault_simulation_write
+  no_log: true
+
+# --- Docker Hub -----------------------------------------------------------------------------------------
+- name: Seed | Read {{ vault_kv_mount }}/{{ vault_dockerhub_path }}
+  ansible.builtin.uri:
+    url: "{{ vault_addr }}/v1/{{ vault_kv_mount }}/data/{{ vault_dockerhub_path }}"
+    headers: {X-Vault-Token: "{{ vault_root_token }}"}
+    status_code: [200, 404]
+  register: vault_dockerhub_current
+  no_log: true
+
+- name: Seed | Write {{ vault_kv_mount }}/{{ vault_dockerhub_path }} (token not shown)
+  ansible.builtin.uri:
+    url: "{{ vault_addr }}/v1/{{ vault_kv_mount }}/data/{{ vault_dockerhub_path }}"
+    method: POST
+    headers: {X-Vault-Token: "{{ vault_root_token }}"}
+    body_format: json
+    body: {data: {username: "{{ vault_dockerhub_username }}", token: "{{ vault_dockerhub_token }}"}}
+    status_code: [200, 204]
+  when:
+    - vault_dockerhub_token | length > 0
+    - >-
+      vault_dockerhub_current.status == 404 or
+      vault_dockerhub_current.json.data.data | default({}, true) != {'username': vault_dockerhub_username, 'token': vault_dockerhub_token}
+  changed_when: true
+  register: vault_dockerhub_write
+  no_log: true
+
+- name: Seed | Report
+  ansible.builtin.debug:
+    msg:
+      - "{{ vault_kv_mount }}/{{ vault_simulation_path }}: {{ 'written' if vault_simulation_write is changed else 'unchanged' }} (value not shown)"
+      - "{{ vault_kv_mount }}/{{ vault_dockerhub_path }}: {{ 'written' if vault_dockerhub_write is changed else ('unchanged' if vault_dockerhub_current.status == 200 else 'NOT SEEDED: set DOCKERHUB_TOKEN with a hidden prompt and re-run the seed tag (docs/vault.md)') }}{{ ' (DOCKERHUB_TOKEN not set; existing value kept)' if vault_dockerhub_token | length == 0 and vault_dockerhub_current.status == 200 else '' }}"
+      - "{{ vault_kv_mount }}/{{ vault_kibana_path }}: reserved for Task 8, not seeded"

@@ -1,0 +1,47 @@
+---
+# Development-mode HashiCorp Vault for the Jenkins pipeline's secrets (docs/vault.md).
+# NO SECRETS IN THIS FILE. The root token, the AppRole role_id/secret_id and the secret values live in
+# root-only files under vault_local_dir (or come from environment variables) and are never printed.
+
+# --- Deployment ---------------------------------------------------------------------------------------
+vault_namespace: vault
+vault_image: hashicorp/vault:2.2.2      # official image, pinned
+vault_port: 8200
+vault_run_as_user: 100                  # the image's 'vault' user and group
+vault_run_as_group: 1000
+vault_cpu_request: 50m
+vault_cpu_limit: 500m
+vault_memory_request: 128Mi
+vault_memory_limit: 256Mi
+vault_manifest_dir: "{{ k8s_manifest_dir }}/vault"
+vault_root_secret_name: vault-dev-root
+
+# Vault API as seen from this machine: scripts/vault-port-forward.sh (127.0.0.1 only).
+# The Windows Jenkins controller uses the same address (WSL localhost forwarding).
+vault_addr: "http://127.0.0.1:{{ vault_port }}"
+
+# --- Root-only local files (directory 0700, files 0600, generated on first run) --------------------
+vault_local_dir: /root/.config/vault
+vault_root_token_file: "{{ vault_local_dir }}/root-token"
+vault_jenkins_role_id_file: "{{ vault_local_dir }}/jenkins-role-id"
+vault_jenkins_secret_id_file: "{{ vault_local_dir }}/jenkins-secret-id"
+
+# --- Secrets engine, policy and AppRole -----------------------------------------------------------------
+# The paths must match files/jenkins-ci.hcl and the Jenkinsfile.
+vault_kv_mount: secret                  # KV version 2 (dev mode mounts it at secret/)
+vault_dockerhub_path: ipl/ci/dockerhub        # keys: username, token
+vault_simulation_path: ipl/app/simulation     # key: SIMULATION_SECRET
+vault_kibana_path: ipl/elk/kibana             # reserved for Task 8: not seeded, not readable by Jenkins
+
+vault_jenkins_policy: jenkins-ci        # files/jenkins-ci.hcl: read on the two paths above, nothing else
+vault_jenkins_role: jenkins
+vault_jenkins_token_ttl: 1200          # seconds (20 minutes); a build fetches its secrets at the start of a stage
+vault_jenkins_token_max_ttl: 3600      # seconds (1 hour)
+# The secret_id and its tokens are accepted only from 127.0.0.1, i.e. through the port-forward (or from
+# inside the Vault pod): a copy of the credential is useless to other pods in the cluster.
+vault_jenkins_bound_cidrs: ["127.0.0.1/32"]
+
+# --- Seeding --------------------------------------------------------------------------------------------
+# Docker Hub user (not a secret; the image namespace). The access token comes only from the
+# DOCKERHUB_TOKEN environment variable of ansible-playbook (entered with a hidden prompt, docs/vault.md).
+vault_dockerhub_username: "{{ image_namespace }}"

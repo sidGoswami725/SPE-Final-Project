@@ -1,0 +1,13 @@
+---
+# Full run, in order (ansible/playbooks/vault.yml runs the same phases with tags).
+- name: Vault | Deploy
+  ansible.builtin.import_tasks: deploy.yml
+
+- name: Vault | Configure
+  ansible.builtin.import_tasks: configure.yml
+
+- name: Vault | Seed
+  ansible.builtin.import_tasks: seed.yml
+
+- name: Vault | Verify
+  ansible.builtin.import_tasks: verify.yml

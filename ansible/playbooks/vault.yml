@@ -1,0 +1,49 @@
+---
+# Development-mode HashiCorp Vault for the Jenkins pipeline's secrets (docs/vault.md).
+#
+# Run from WSL with the project virtualenv and an explicit config. The configure, seed and verify phases
+# talk to Vault through the localhost-only port-forward, so start it first (separate terminal):
+#   bash scripts/vault-port-forward.sh
+#
+#   ANSIBLE_CONFIG=ansible/ansible.cfg /root/.venvs/spe-ansible/bin/ansible-playbook \
+#     ansible/playbooks/vault.yml [--tags deploy|configure|seed|verify]
+#
+# Tags (no tags = all four, in order):
+#   deploy     namespace 'vault', root-token Secret, ClusterIP Service, one-pod Deployment
+#   configure  KV v2 at secret/, policy jenkins-ci, AppRole 'jenkins' with fixed role_id/secret_id
+#   seed       secret/ipl/app/simulation (existing secret, root-only file) and secret/ipl/ci/dockerhub
+#              (token from DOCKERHUB_TOKEN, entered with a hidden prompt; kept when not set)
+#   verify     AppRole login, allowed reads, denied requests, secret hash vs. running backend, docker login
+#
+# Dev mode keeps everything in memory: after any Vault pod restart, run configure + seed again (the
+# Jenkins AppRole credential stays valid because role_id/secret_id are re-registered from the same files).
+# Never prints secret values; every task that handles one has no_log.
+
+- name: HashiCorp Vault (development mode) for Jenkins
+  hosts: localhost
+  gather_facts: false
+
+  tasks:
+    - name: Deploy
+      ansible.builtin.import_role:
+        name: vault
+        tasks_from: deploy
+      tags: [deploy]
+
+    - name: Configure
+      ansible.builtin.import_role:
+        name: vault
+        tasks_from: configure
+      tags: [configure]
+
+    - name: Seed
+      ansible.builtin.import_role:
+        name: vault
+        tasks_from: seed
+      tags: [seed]
+
+    - name: Verify
+      ansible.builtin.import_role:
+        name: vault
+        tasks_from: verify
+      tags: [verify]

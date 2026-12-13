@@ -1,0 +1,168 @@
+---
+# Verify Vault the way Jenkins uses it: log in with the AppRole (not the root token), read the two allowed
+# secrets, confirm that everything else is denied, check the simulation secret against the running backend
+# and the Docker Hub token with a `docker login` (no push). Changes nothing except a short-lived token,
+# revoked at the end. Values are never shown.
+
+- name: Verify | Connect
+  ansible.builtin.import_tasks: connect.yml
+
+- name: Verify | Read KV mount
+  ansible.builtin.uri:
+    url: "{{ vault_addr }}/v1/sys/mounts/{{ vault_kv_mount }}"
+    headers: {X-Vault-Token: "{{ vault_root_token }}"}
+  register: vault_verify_mount
+  no_log: true
+
+- name: Verify | Load the AppRole identifiers
+  ansible.builtin.set_fact:
+    vault_jenkins_role_id: "{{ lookup('ansible.builtin.file', vault_jenkins_role_id_file) }}"
+    vault_jenkins_secret_id: "{{ lookup('ansible.builtin.file', vault_jenkins_secret_id_file) }}"
+  no_log: true
+
+- name: Verify | AppRole login
+  ansible.builtin.uri:
+    url: "{{ vault_addr }}/v1/auth/approle/login"
+    method: POST
+    body_format: json
+    body: {role_id: "{{ vault_jenkins_role_id }}", secret_id: "{{ vault_jenkins_secret_id }}"}
+    status_code: [200, 400, 403]
+  register: vault_verify_login
+  no_log: true
+
+- name: Verify | Require a successful AppRole login
+  ansible.builtin.assert:
+    that:
+      - vault_verify_login.status == 200
+    fail_msg: "VERIFY FAILED: AppRole login returned HTTP {{ vault_verify_login.status }}; run the configure tag."
+    quiet: true
+
+- name: Verify | Use the AppRole token from here on
+  ansible.builtin.set_fact:
+    vault_app_token: "{{ vault_verify_login.json.auth.client_token }}"
+    vault_app_policies: "{{ vault_verify_login.json.auth.token_policies }}"
+    vault_app_ttl: "{{ vault_verify_login.json.auth.lease_duration }}"
+  no_log: true
+
+- name: Verify | Checks with the AppRole token
+  block:
+    - name: Verify | Read the allowed secrets
+      ansible.builtin.uri:
+        url: "{{ vault_addr }}/v1/{{ vault_kv_mount }}/data/{{ item }}"
+        headers: {X-Vault-Token: "{{ vault_app_token }}"}
+        status_code: [200, 403, 404]
+      loop:
+        - "{{ vault_simulation_path }}"
+        - "{{ vault_dockerhub_path }}"
+      register: vault_verify_allowed
+      no_log: true
+
+    # Each must be refused: the reserved Kibana path, listing, metadata, writing (to a throwaway path, so a
+    # wrong policy cannot overwrite a real secret), Vault configuration and the AppRole itself.
+    - name: Verify | Try requests the policy must deny
+      ansible.builtin.uri:
+        url: "{{ vault_addr }}/v1/{{ item.path }}"
+        method: "{{ item.method }}"
+        headers: {X-Vault-Token: "{{ vault_app_token }}"}
+        body_format: json
+        body: "{{ item.body | default(omit) }}"
+        status_code: [200, 204, 400, 403, 404, 405]
+      loop:
+        - {method: GET, path: "{{ vault_kv_mount }}/data/{{ vault_kibana_path }}"}
+        - {method: LIST, path: "{{ vault_kv_mount }}/metadata/ipl"}
+        - {method: GET, path: "{{ vault_kv_mount }}/metadata/{{ vault_dockerhub_path }}"}
+        - {method: POST, path: "{{ vault_kv_mount }}/data/ipl/ci/verify-write-probe", body: {data: {probe: "x"}}}
+        - {method: GET, path: "sys/policies/acl"}
+        - {method: GET, path: "auth/approle/role/{{ vault_jenkins_role }}/role-id"}
+      loop_control:
+        label: "{{ item.method }} {{ item.path }}"
+      register: vault_verify_denied
+      no_log: true
+
+    - name: Verify | Read the secret hash recorded on the running backend
+      kubernetes.core.k8s_info:
+        kind: Deployment
+        name: "{{ ipl_components.backend.name }}"
+        namespace: "{{ k8s_namespace }}"
+        kubeconfig: "{{ k8s_kubeconfig }}"
+        context: "{{ k8s_context }}"
+      register: vault_verify_backend
+
+    - name: Verify | Evaluate (results only)
+      ansible.builtin.set_fact:
+        vault_verify:
+          simulation_status: "{{ vault_verify_allowed.results[0].status }}"
+          simulation_matches: "{{ vault_verify_allowed.results[0].status == 200 and
+            (vault_verify_allowed.results[0].json.data.data.SIMULATION_SECRET | default('') | hash('sha256')) == vault_backend_hash }}"
+          dockerhub_status: "{{ vault_verify_allowed.results[1].status }}"
+          dockerhub_username_ok: "{{ vault_verify_allowed.results[1].status == 200 and
+            vault_verify_allowed.results[1].json.data.data.username | default('') == vault_dockerhub_username }}"
+          dockerhub_token_length: "{{ (vault_verify_allowed.results[1].json.data.data.token | default('') | length)
+            if vault_verify_allowed.results[1].status == 200 else 0 }}"
+          denied: "{{ vault_verify_denied.results | map(attribute='status') | list }}"
+      no_log: true
+      vars:
+        vault_backend_hash: >-
+          {{ (vault_verify_backend.resources | first).spec.template.metadata.annotations['ipl-win-predictor/simulation-secret-sha256']
+             | default('none') if vault_verify_backend.resources | length > 0 else 'none' }}
+
+    - name: Verify | Docker Hub login with the Vault token (no push)
+      when: vault_verify.dockerhub_username_ok | bool and vault_verify.dockerhub_token_length | int > 0
+      block:
+        - name: Verify | Temporary Docker config
+          ansible.builtin.tempfile:
+            state: directory
+            prefix: vault-verify-docker-
+          register: vault_verify_docker_config
+          changed_when: false
+
+        - name: Verify | docker login --password-stdin (output hidden)
+          ansible.builtin.command:
+            argv: [docker, --config, "{{ vault_verify_docker_config.path }}", login, --username, "{{ vault_dockerhub_username }}", --password-stdin]
+            stdin: "{{ vault_verify_allowed.results[1].json.data.data.token }}"
+          register: vault_verify_docker_login
+          changed_when: false
+          failed_when: false
+          no_log: true
+      always:
+        - name: Verify | Remove the temporary Docker config
+          ansible.builtin.file:
+            path: "{{ vault_verify_docker_config.path }}"
+            state: absent
+          changed_when: false
+          when: vault_verify_docker_config.path is defined
+
+  always:
+    - name: Verify | Revoke the AppRole token
+      ansible.builtin.uri:
+        url: "{{ vault_addr }}/v1/auth/token/revoke-self"
+        method: POST
+        headers: {X-Vault-Token: "{{ vault_app_token }}"}
+        status_code: [204]
+      failed_when: false
+      no_log: true
+
+- name: Verify | Results
+  ansible.builtin.debug:
+    msg:
+      - "KV engine {{ vault_kv_mount }}/       : {{ vault_verify_mount.json.data.type }} version {{ (vault_verify_mount.json.data.options | default({}, true)).version | default('1') }}"
+      - "AppRole login          : OK, policies {{ vault_app_policies | join(', ') }}, TTL {{ vault_app_ttl }}s"
+      - "read {{ vault_simulation_path }}  : HTTP {{ vault_verify.simulation_status }}, matches running backend: {{ vault_verify.simulation_matches }}"
+      - "read {{ vault_dockerhub_path }}    : HTTP {{ vault_verify.dockerhub_status }}, username ok: {{ vault_verify.dockerhub_username_ok }}, token present: {{ vault_verify.dockerhub_token_length | int > 0 }}"
+      - "docker login (no push) : {{ ('OK' if vault_verify_docker_login.rc == 0 else 'FAILED (rc ' ~ vault_verify_docker_login.rc ~ ')') if vault_verify_docker_login.rc is defined else 'not run (Docker Hub secret not seeded)' }}"
+      - "denied (want all 403)  : {{ vault_verify_denied.results | map(attribute='item') | map(attribute='path') | zip(vault_verify.denied) | map('join', ' -> ') | list }}"
+
+- name: Verify | Require every check to pass
+  ansible.builtin.assert:
+    that:
+      - vault_verify_mount.json.data.type == 'kv'
+      - (vault_verify_mount.json.data.options | default({}, true)).version | default('1') == '2'
+      - vault_jenkins_policy in vault_app_policies
+      - "'root' not in vault_app_policies"
+      - vault_verify.simulation_matches | bool
+      - vault_verify.dockerhub_username_ok | bool
+      - vault_verify.dockerhub_token_length | int > 0
+      - vault_verify_docker_login.rc | default(1) == 0
+      - vault_verify.denied | unique == [403]
+    fail_msg: "VAULT VERIFY FAILED: see the results above."
+    success_msg: "VAULT VERIFY PASSED"

@@ -1,0 +1,11 @@
+# Namespace for the development-mode HashiCorp Vault (docs/vault.md). Rendered and applied by the Ansible
+# vault role. Same Pod Security Admission level as the application namespace ("restricted").
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ vault_namespace }}
+  labels:
+    app.kubernetes.io/part-of: ipl-win-predictor
+    app.kubernetes.io/managed-by: ansible
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest

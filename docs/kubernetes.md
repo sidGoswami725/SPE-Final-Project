@@ -129,8 +129,11 @@ shows the change cause of each.
 - The backend pod template carries `ipl-win-predictor/simulation-secret-sha256` (a hash, not the value):
   changing the secret rolls the backend, so all replicas always share one secret. Rotating the secret
   invalidates open Simulated Live sessions.
-- **Vault (later):** Vault (Vault Secrets Operator or External Secrets) takes ownership of the same Secret
-  name and key, and Ansible stops writing it (skip the `k8s_secret` role). Images and Deployments do not change.
+- **Vault:** with `SECRETS_FROM=vault`, Jenkins reads `SIMULATION_SECRET` from HashiCorp Vault
+  (`secret/ipl/app/simulation`, [vault.md](vault.md)) and passes it to `deploy.yml` in the same environment
+  variable, so this Secret and the Deployments do not change. Vault itself runs in development mode in its
+  own namespace `vault` (ClusterIP only, `ansible/playbooks/vault.yml`). Letting Vault own this Secret
+  directly (Vault Secrets Operator or External Secrets) remains a possible later step.
 
 ## Zero-downtime check
 
