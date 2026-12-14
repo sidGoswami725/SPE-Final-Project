@@ -1,0 +1,27 @@
+# Between-season retraining candidate (ml/train_candidate.py; docs/contracts.md amendment A11).
+#
+# The champion's frozen M4 configuration (ml/configs/candidate-lr.yaml, recorded in
+# models/20261205-lr-3c091d5c8cc8/metadata.json) with one change: the training window adds the completed 2023
+# season. Nothing here was tuned: the model settings and the seed are copied unchanged, so the only difference
+# from the champion is the extra season of data.
+#
+# Data: 2008-2023, the training split plus the validation split (2023). The candidate is gated against the
+# champion on the frozen set validation-v2 (the 2024 and 2025 seasons), which neither model was trained on:
+#   python ml/promote.py ml/outputs/candidates/<version> --eval-set validation-v2 [--dry-run]
+# 2024-2025 were the champion's one-time M4 test seasons, so the gate result is an operational comparison, not
+# independent evaluation evidence (data/eval/validation-v2/README.md). The 2026 season is never used.
+
+name: lr-m4-config-2008-2023
+seed: 20261205
+data_dir: data/processed/states-v2     # the M3 build (python ml/build_datasets.py); manifest checksums verified
+output_dir: ml/outputs/candidates      # gitignored staging area; promotion copies a passing bundle to models/
+training_seasons: [2008, 2023]         # first and last training season, inclusive
+eval_set: data/eval/validation-v2      # must start after the last training season; none of its matches may be trained on
+
+model:
+  algorithm: logistic_regression
+  scaler: standard
+  C: 0.001
+  weighting: state                     # every training state has weight 1
+  quantiles: 1000                      # unused by the standard scaler; kept as in configs/m4.yaml
+  max_iter: 10000

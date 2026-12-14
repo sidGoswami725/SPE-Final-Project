@@ -2,13 +2,17 @@
 
 Usage (from the repository root, after `python ml/build_datasets.py`):
 
-    python ml/train_candidate.py [--config ml/configs/candidate-lr.yaml]
+    python ml/train_candidate.py [--config ml/configs/candidate-lr.yaml]                # 2008-2022 (the champion's)
+    python ml/train_candidate.py --config ml/configs/candidate-lr-2008-2023.yaml        # between-season retrain (A11)
     python ml/train_candidate.py --compare-with models/20261205-lr-3c091d5c8cc8   # reproducibility check
 
 Steps:
-1. Load the training split only (2008-2022; manifest checksums, split and labels verified by
-   modeling.load_split, which also refuses the 2026 hold-out). Check that every training season is in the
-   training split and that no match of the gate's frozen evaluation set is among the training rows.
+1. Load the rows of the configured training window `training_seasons: [first, last]` (docs/contracts.md
+   amendment A11). Seasons may come from the training split (2008-2022) and the validation split (2023) only:
+   the test seasons (2024-2025) and the 2026 hold-out are never training data. Manifest checksums, split and
+   labels are verified by modeling.load_split, which also refuses the 2026 hold-out. Check that the window's
+   first and last seasons have rows, that the window ends before the first season of the configured frozen
+   evaluation set, and that no match of that set is among the training rows.
 2. Fit the configured Logistic Regression Pipeline (the M4 code: modeling.logistic_regression / fit).
 3. Determinism: fit a second, independent time, and reload the saved file; both must give identical
    predictions on every training row. Byte-identical model files are not required.
@@ -49,6 +53,7 @@ from snapshot import REPO_ROOT
 DEFAULT_CONFIG = REPO_ROOT / "ml" / "configs" / "candidate-lr.yaml"
 REQUIRED_LIBRARIES = ("numpy", "pandas", "scikit-learn", "joblib")   # as ml/package_bundle.py
 ALGORITHM_CODES = {"logistic_regression": "lr"}
+TRAINABLE_SPLITS = (TRAIN, VALIDATION)   # in chronological order; test and hold-out seasons are never trained on
 
 
 class TrainingError(Exception):
@@ -68,9 +73,10 @@ def load_config(path: Path) -> dict:
     cfg = yaml.safe_load(path.read_text(encoding="utf-8"))
     try:
         model = cfg["model"]
-        if cfg["training_split"] != TRAIN:
-            raise TrainingError(f"training_split must be {TRAIN!r} (2008-2022); validation, test and the 2026 "
-                                f"hold-out are never training data, got {cfg['training_split']!r}")
+        if "training_split" in cfg:
+            raise TrainingError("training_split is replaced by training_seasons: [first, last] "
+                                "(docs/contracts.md amendment A11)")
+        cfg["training_seasons"] = training_window(cfg["training_seasons"])
         if model["algorithm"] not in ALGORITHM_CODES:
             raise TrainingError(f"algorithm {model['algorithm']!r} is not supported (the runtime image serves "
                                 "Logistic Regression bundles only)")
@@ -85,34 +91,80 @@ def load_config(path: Path) -> dict:
     return cfg
 
 
-def eval_set_match_ids(eval_set: Path) -> set[str]:
-    manifest = json.loads((eval_set / G.MANIFEST_FILE).read_text(encoding="utf-8"))
-    return {Path(name).stem for name in manifest["files"]}
+def training_window(value) -> tuple[int, int]:
+    """The configured window [first, last] (inclusive), checked: whole seasons of the trainable splits only."""
+    if (not isinstance(value, (list, tuple)) or len(value) != 2
+            or not all(isinstance(v, int) and not isinstance(v, bool) for v in value)):
+        raise TrainingError(f"training_seasons must be [first, last] (two season years), got {value!r}")
+    first, last = value
+    if first > last:
+        raise TrainingError(f"training_seasons {value}: the first season is after the last")
+    for season in range(first, last + 1):
+        try:
+            split = split_for_season(season)
+        except ValueError as exc:
+            raise TrainingError(f"training_seasons {value}: {exc}") from None
+        if split not in TRAINABLE_SPLITS:
+            raise TrainingError(f"training_seasons {value} includes {season} ({split} split); only the "
+                                f"{' and '.join(TRAINABLE_SPLITS)} splits ({SPLIT_SEASONS[TRAIN][0]}-"
+                                f"{SPLIT_SEASONS[VALIDATION][1]}) can be training data: the test seasons and the "
+                                "2026 hold-out are never training data")
+    return first, last
+
+
+def eval_set_manifest(eval_set: Path) -> dict:
+    """The frozen evaluation set's manifest: its name, seasons and files (the leakage checks need all three)."""
+    path = eval_set / G.MANIFEST_FILE
+    try:
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+        manifest["files"], manifest["seasons"]
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise TrainingError(f"{path} must list the frozen set's files and seasons: {exc!r}") from None
+    return manifest
 
 
 def load_training(cfg: dict, root: Path) -> tuple[pd.DataFrame, dict]:
-    """The training rows and their provenance, after the leakage checks."""
+    """The rows of the configured training window and their provenance, after the leakage checks."""
+    first, last = cfg["training_seasons"]
+    eval_dir = resolve(cfg["eval_set"], root)
+    eval_manifest = eval_set_manifest(eval_dir)
+    eval_seasons = [int(s) for s in eval_manifest["seasons"]]
+    if not eval_seasons or last >= min(eval_seasons):
+        raise TrainingError(f"training_seasons [{first}, {last}] reach the seasons of the frozen evaluation set "
+                            f"{eval_dir.name} {eval_seasons}; the gate would score the candidate on its own "
+                            "training matches (or on matches older than some it trained on). Refusing to train")
     data_dir = resolve(cfg["data_dir"], root)
-    train = M.load_split(data_dir, TRAIN)
-    seasons = sorted(int(s) for s in train["season"].unique())
-    if any(split_for_season(s) != TRAIN for s in seasons):
-        raise TrainingError(f"training rows include seasons outside the training split: {seasons}")
-    overlap = sorted(eval_set_match_ids(resolve(cfg["eval_set"], root)) & set(train["match_id"]))
+    splits = [s for s in TRAINABLE_SPLITS if any(split_for_season(y) == s for y in range(first, last + 1))]
+    frames = [M.load_split(data_dir, split) for split in splits]
+    rows = frames[0] if len(frames) == 1 else pd.concat(frames, ignore_index=True)
+    in_window = rows["season"].between(first, last)
+    if not in_window.all():
+        rows = rows.loc[in_window].reset_index(drop=True)
+    seasons = sorted(int(s) for s in rows["season"].unique())
+    if not seasons or seasons[0] != first or seasons[-1] != last:
+        raise TrainingError(f"training_seasons [{first}, {last}]: the data has rows for {seasons} only; the "
+                            "window's first and last seasons must both be present")
+    if any(split_for_season(s) not in TRAINABLE_SPLITS for s in seasons):
+        raise TrainingError(f"training rows include seasons outside the trainable splits: {seasons}")
+    overlap = sorted({Path(name).stem for name in eval_manifest["files"]} & set(rows["match_id"]))
     if overlap:
         raise TrainingError(f"{len(overlap)} matches of the frozen evaluation set are in the training rows "
                             f"(e.g. {overlap[:3]}); refusing to train")
     manifest_path = data_dir / "manifest.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    ids = "".join(f"{m}\n" for m in sorted(train["match_id"].unique()))
+    ids = "".join(f"{m}\n" for m in sorted(rows["match_id"].unique()))
     provenance = {
         "source": manifest["source"]["dataset"],
         "checksum": manifest["source"]["archive_checksum"],
         "states_manifest_sha256": sha256_bytes(manifest_path.read_bytes()),
         "train_csv_sha256": manifest["files"]["train.csv"]["sha256"],
+        "split_files_sha256": {f"{s}.csv": manifest["files"][f"{s}.csv"]["sha256"] for s in splits},
         "training_match_ids_sha256": sha256_bytes(ids.encode()),
+        "eval_set": eval_manifest.get("eval_set", eval_dir.name),
+        "eval_set_seasons": eval_seasons,
         "eval_set_overlap": 0,
     }
-    return train, {"seasons": [seasons[0], seasons[-1]], **provenance}
+    return rows, {"seasons": [seasons[0], seasons[-1]], "splits": splits, **provenance}
 
 
 def fit(cfg: dict, train: pd.DataFrame):
@@ -138,7 +190,7 @@ def build_metadata(cfg: dict, config_path: Path, train: pd.DataFrame, provenance
     m = cfg["model"]
     p, wins, n = M.base_rate_from_training(train)
     commit, dirty = git_state(root)
-    seasons = provenance.pop("seasons")
+    seasons, splits = provenance.pop("seasons"), provenance.pop("splits")
     return {
         "bundle_format": BUNDLE_FORMAT,
         "version": f"{now:%Y%m%d}-{ALGORITHM_CODES[m['algorithm']]}-{model_sha[7:19]}",
@@ -150,7 +202,8 @@ def build_metadata(cfg: dict, config_path: Path, train: pd.DataFrame, provenance
         "output": "P(chasing team wins) = predict_proba(...)[:, 1]; model classes [0, 1]",
         "training": {
             "seasons": seasons,
-            "split": TRAIN,
+            "window": list(cfg["training_seasons"]),
+            "split": "+".join(splits),
             "matches": int(train["match_id"].nunique()),
             "states": int(len(train)),
             "trained_on": f"{now:%Y-%m-%d}",
@@ -165,16 +218,19 @@ def build_metadata(cfg: dict, config_path: Path, train: pd.DataFrame, provenance
             "seed": cfg["seed"],
         },
         "base_rate": {"p": p, "chase_wins": wins, "training_matches": n},
-        "split": {"train_until": SPLIT_SEASONS[TRAIN][1], "validation": [SPLIT_SEASONS[VALIDATION][0]],
-                  "test": list(range(SPLIT_SEASONS[TEST][0], SPLIT_SEASONS[TEST][1] + 1))},
+        "split": {"train_until": seasons[1],
+                  "gate_eval_set": {"name": provenance["eval_set"], "seasons": provenance["eval_set_seasons"]},
+                  "contract_splits": {name: list(SPLIT_SEASONS[name]) for name in (TRAIN, VALIDATION, TEST)}},
         "dataset": provenance,
         "libraries": {"required": {name: M.library_versions()[name] for name in REQUIRED_LIBRARIES},
                       "training_environment": M.library_versions()},
         "reproducibility": {"training_commit": commit, "code_dirty": dirty,
                             "refit_predictions_identical": True, "reload_predictions_identical": True},
         "evidence": {"independent_test": None,
-                     "note": ("Not evaluated on 2024-2025 or 2026. The quality gate compares it with the champion "
-                              "on the frozen 2023 regression set, which is not independent evaluation evidence.")},
+                     "note": (f"Trained on {seasons[0]}-{seasons[1]}. No independent test result: the quality gate "
+                              f"compares it with the champion on the frozen {provenance['eval_set']} regression set "
+                              f"(seasons {provenance['eval_set_seasons']}), which is not independent evaluation "
+                              "evidence. It was never evaluated on 2026.")},
     }
 
 
