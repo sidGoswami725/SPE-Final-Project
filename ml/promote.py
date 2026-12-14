@@ -5,10 +5,12 @@ Usage (from the repository root):
     python ml/promote.py ml/outputs/candidates/<version> --dry-run          # gate report only, writes nothing
     python ml/promote.py ml/outputs/candidates/<version>                    # promote on a non-inferior pass
     python ml/promote.py ml/outputs/candidates/<version> --accept-inconclusive   # explicit human approval
+    python ml/promote.py <candidate> --eval-set validation-v2 --dry-run          # between-season retrain (A11)
 
 Steps:
-1. Load and validate the candidate (load_bundle: metadata, versions, SHA-256) and refuse leakage.
-2. Verify the frozen evaluation set; load the current champion from models/champion.json. If champion.json
+1. Load and validate the candidate (load_bundle: metadata, versions, SHA-256) and refuse leakage against the
+   chosen frozen evaluation set (--eval-set, a registered name; default validation-v1).
+2. Verify that frozen evaluation set; load the current champion from models/champion.json. If champion.json
    exists but its bundle cannot be loaded, stop: a reset is never automatic (docs/contracts.md section 7).
 3. Run the gate (ml/quality_gate.py): compare mode against the champion, or first-model mode when there is
    no champion.json. The JSON report is always written (default ml/outputs/gate-reports/, gitignored).
@@ -110,19 +112,21 @@ def champion_record(report: dict, previous: str | None, report_sha: str, approve
     }
 
 
-def promote(candidate_dir: Path, *, models_dir: Path = MODELS_DIR, eval_set_dir: Path = G.EVAL_SET_DIR,
-            expected_checksum: str | None = G.EVAL_SET_CHECKSUM, report_path: Path | None = None,
-            accept_inconclusive: bool = False, dry_run: bool = False, now: datetime | None = None) -> tuple[int, dict]:
-    """Gate the candidate and promote it only on a pass. Returns (exit code, gate report)."""
+def promote(candidate_dir: Path, *, models_dir: Path = MODELS_DIR, eval_set: str = G.DEFAULT_EVAL_SET,
+            report_path: Path | None = None, accept_inconclusive: bool = False, dry_run: bool = False,
+            now: datetime | None = None) -> tuple[int, dict]:
+    """Gate the candidate on the registered frozen set `eval_set` and promote it only on a pass.
+    Returns (exit code, gate report)."""
+    spec = G.eval_set_spec(eval_set)
     candidate = G.load(candidate_dir)
-    G.check_no_leakage(candidate)
+    G.check_no_leakage(candidate, spec.seasons)
     if not dry_run:
         rep = candidate.metadata.get("reproducibility") or {}
         if rep.get("code_dirty") is not False or not rep.get("training_commit"):
             raise G.GateError(f"candidate {candidate.version} was not trained from a clean commit "
                               f"(reproducibility: {rep or 'not recorded'}); commit the code, retrain, then promote "
                               "(--dry-run gates it without promoting)")
-    eval_set = G.load_eval_set(eval_set_dir, expected_checksum)
+    frozen = G.load_eval_set(name=spec.name)        # its pinned checksum, files, seasons and counts
     previous = None
     if (models_dir / CHAMPION_FILE).is_file():
         try:
@@ -133,10 +137,10 @@ def promote(candidate_dir: Path, *, models_dir: Path = MODELS_DIR, eval_set_dir:
         if champion.metadata["model_sha256"] == candidate.metadata["model_sha256"]:
             print(f"candidate {candidate.version} is the current champion's model file "
                   f"({champion.version}); comparing anyway")
-        report = G.compare(candidate, champion, eval_set)
+        report = G.compare(candidate, champion, frozen)
         previous = champion.version
     else:
-        report = G.first_model(candidate, eval_set)
+        report = G.first_model(candidate, frozen)
 
     data = G.report_bytes(report)
     report_path = report_path or REPORTS_DIR / f"{candidate.version}.json"
@@ -177,11 +181,13 @@ def main(argv: list[str] | None = None) -> int:
                         help="explicit human approval of an inconclusive (but within-margin) result")
     parser.add_argument("--dry-run", action="store_true", help="run the gate and write the report only")
     parser.add_argument("--models-dir", type=Path, default=MODELS_DIR)
-    parser.add_argument("--eval-set", type=Path, default=G.EVAL_SET_DIR)
+    parser.add_argument("--eval-set", choices=sorted(G.EVAL_SETS), default=G.DEFAULT_EVAL_SET, metavar="NAME",
+                        help=f"registered frozen evaluation set: {', '.join(sorted(G.EVAL_SETS))} "
+                             f"(default {G.DEFAULT_EVAL_SET})")
     parser.add_argument("--report", type=Path, help="gate report path (default ml/outputs/gate-reports/<version>.json)")
     args = parser.parse_args(argv)
     try:
-        code, _ = promote(args.candidate, models_dir=args.models_dir, eval_set_dir=args.eval_set,
+        code, _ = promote(args.candidate, models_dir=args.models_dir, eval_set=args.eval_set,
                           report_path=args.report, accept_inconclusive=args.accept_inconclusive, dry_run=args.dry_run)
     except (G.GateError, BundleError) as exc:
         print(f"ERROR: {exc}\nNothing was promoted; models/ and {CHAMPION_FILE} are unchanged.", file=sys.stderr)

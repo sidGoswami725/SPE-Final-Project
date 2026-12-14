@@ -1,12 +1,15 @@
-"""Freeze the quality gate's evaluation set data/eval/validation-v1/ (run once).
+"""Freeze a registered quality-gate evaluation set data/eval/<name>/ (run once per set).
 
 Usage (from the repository root):
 
-    python ml/freeze_eval_set.py              # create data/eval/validation-v1/
-    python ml/freeze_eval_set.py --verify     # rebuild in a temporary directory; byte-identical or exit 1
+    python ml/freeze_eval_set.py [--name validation-v1]            # create data/eval/<name>/
+    python ml/freeze_eval_set.py [--name validation-v1] --verify   # rebuild in a temporary directory; byte-identical or exit 1
+
+Sets (quality_gate.EVAL_SETS): validation-v1 is the 2023 season (the validation split); validation-v2 is the 2024
+and 2025 seasons (docs/contracts.md amendment A11, between-season retraining). The 2026 hold-out is never frozen.
 
 Reads the recorded Cricsheet snapshot (data/manifest.yaml; archive checksum verified), selects every match of
-the 2023 season (the validation split) and copies the original bytes unchanged. Writes:
+the set's seasons and copies the original bytes unchanged. Writes:
 
 - `<match_id>.json`: the original Cricsheet files;
 - `manifest.json`: source checksums, per-file SHA-256, the set checksum, usable/undecided/excluded counts as
@@ -14,8 +17,8 @@ the 2023 season (the validation split) and copies the original bytes unchanged. 
 - `README.md`: purpose and the Cricsheet ODC-BY attribution.
 
 The output has no timestamps, so the same snapshot always gives the same bytes. The script refuses to write
-into an existing set: the set is never modified, and a new set gets a new name. The gate pins the set checksum
-(quality_gate.EVAL_SET_CHECKSUM).
+into an existing set: the set is never modified, and a new set gets a new name. The gate pins each set's checksum
+(quality_gate.EVAL_SETS).
 """
 
 from __future__ import annotations
@@ -31,7 +34,7 @@ import zipfile
 from pathlib import Path
 
 from ipl_core.parse import parse_match
-from ipl_core.splits import SPLIT_SEASONS, VALIDATION
+from ipl_core.splits import HOLDOUT, SPLIT_SEASONS, VALIDATION, split_for_season
 
 import quality_gate as G
 from snapshot import REPO_ROOT, load_manifest
@@ -40,7 +43,7 @@ README = """# Frozen quality-gate evaluation set `{name}`
 
 {purpose}
 
-- **Contents:** the {matches} original Cricsheet match files of the {seasons} IPL season, copied byte for byte
+- **Contents:** the {matches} original Cricsheet match files of the {seasons} IPL {season_word}, copied byte for byte
   from the recorded snapshot (`data/manifest.yaml`, archive `{archive_checksum}`). {usable} matches are
   usable; the others are excluded by the contract's rules (counts in `manifest.json`).
 - **Integrity:** `manifest.json` lists every file's SHA-256 and the set checksum (SHA-256 over sorted lines
@@ -69,11 +72,17 @@ def snapshot_files(manifest: dict, repo_root: Path) -> list[tuple[str, bytes]]:
 
 
 def build(manifest: dict, out: Path, repo_root: Path = REPO_ROOT, name: str = G.EVAL_SET_NAME) -> dict:
-    """Write the set into the empty directory `out`; return its manifest."""
-    first, last = SPLIT_SEASONS[VALIDATION]
-    seasons = list(range(first, last + 1))
-    if seasons != list(G.EVAL_SEASONS):
-        raise SystemExit(f"the validation split is {seasons}, the gate evaluates {list(G.EVAL_SEASONS)}; stopping")
+    """Write the registered set `name` into the empty directory `out`; return its manifest."""
+    if name not in G.EVAL_SETS:
+        raise SystemExit(f"{name!r} is not a registered evaluation set ({sorted(G.EVAL_SETS)}); stopping")
+    spec = G.EVAL_SETS[name]
+    seasons = list(spec.seasons)
+    if name == "validation-v1":
+        first, last = SPLIT_SEASONS[VALIDATION]
+        if seasons != list(range(first, last + 1)):
+            raise SystemExit(f"the validation split is {list(range(first, last + 1))}, {name} evaluates {seasons}; stopping")
+    if any(split_for_season(s) == HOLDOUT for s in seasons):
+        raise SystemExit(f"{name} includes a hold-out season {seasons}; the 2026 hold-out is never frozen; stopping")
     selected, matches = {}, []
     for member, data in snapshot_files(manifest, repo_root):
         m = parse_match(json.loads(data), Path(member).stem)
@@ -90,7 +99,7 @@ def build(manifest: dict, out: Path, repo_root: Path = REPO_ROOT, name: str = G.
     record = {
         "eval_set": name,
         "seasons": seasons,
-        "purpose": G.PURPOSE,
+        "purpose": spec.purpose,
         "source": {"dataset": manifest["dataset"], "archive": manifest["archive"]["path"],
                    "archive_checksum": manifest["archive"]["checksum"],
                    "contents_checksum": manifest["contents"]["checksum"],
@@ -104,7 +113,8 @@ def build(manifest: dict, out: Path, repo_root: Path = REPO_ROOT, name: str = G.
     }
     (out / G.MANIFEST_FILE).write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
     (out / G.README_FILE).write_text(README.format(
-        name=name, purpose=G.PURPOSE, matches=counts["matches"], seasons=", ".join(map(str, seasons)),
+        name=name, purpose=spec.purpose, matches=counts["matches"], seasons=", ".join(map(str, seasons)),
+        season_word="season" if len(seasons) == 1 else "seasons",
         archive_checksum=manifest["archive"]["checksum"], usable=counts["usable"]), encoding="utf-8")
     return record
 
@@ -137,19 +147,22 @@ def verify(target: Path, manifest: dict, repo_root: Path = REPO_ROOT) -> list[st
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--name", choices=sorted(G.EVAL_SETS), default=G.DEFAULT_EVAL_SET,
+                        help=f"registered evaluation set (default {G.DEFAULT_EVAL_SET})")
     parser.add_argument("--verify", action="store_true", help="check the existing set is reproduced byte for byte")
     args = parser.parse_args(argv)
     manifest = load_manifest()
+    target = G.EVAL_SETS[args.name].path
     if args.verify:
-        differ = verify(G.EVAL_SET_DIR, manifest)
+        differ = verify(target, manifest)
         if differ:
-            print(f"{G.EVAL_SET_DIR} differs from a rebuild: {differ[:10]}")
+            print(f"{target} differs from a rebuild: {differ[:10]}")
             return 1
-        print(f"{G.EVAL_SET_DIR.relative_to(REPO_ROOT)} is reproduced byte for byte from the snapshot")
+        print(f"{target.relative_to(REPO_ROOT)} is reproduced byte for byte from the snapshot")
         return 0
-    record = freeze(G.EVAL_SET_DIR, manifest)
+    record = freeze(target, manifest)
     c = record["counts"]
-    print(f"created {G.EVAL_SET_DIR.relative_to(REPO_ROOT)}: {c['matches']} files, {c['usable']} usable, "
+    print(f"created {target.relative_to(REPO_ROOT)}: {c['matches']} files, {c['usable']} usable, "
           f"{record['states']} states, set checksum {record['set_checksum']}")
     return 0
 
