@@ -109,7 +109,7 @@ Artifacts of the last 10 builds are kept (`buildDiscarder`).
 
 | Parameter | Default | |
 |---|---|---|
-| `GIT_REF` | `feat/retraining-pipeline` | Branch or full commit SHA; use `main` once the branch is merged |
+| `GIT_REF` | `main` | Branch or full commit SHA |
 | `CANDIDATE_CONFIG` | `ml/configs/candidate-lr-2008-2023.yaml` | Or `ml/configs/candidate-lr.yaml` (2008–2022 window, `validation-v1`) |
 | `REPO_URL` | `https://github.com/sidGoswami725/SPE-Final-Project.git` | Read-only, public. For an unpushed branch, see below |
 
@@ -135,7 +135,7 @@ prefix: `git --git-dir=/root/ipl-retrain-src.git fetch -q origin '+refs/heads/*:
 | Field | Value |
 |---|---|
 | SCM | Git, `https://github.com/sidGoswami725/SPE-Final-Project` (public, no credentials) |
-| Branch Specifier | `*/feat/retraining-pipeline` (`*/main` after the merge) |
+| Branch Specifier | `*/main` |
 | Script Path | `ci/retrain.Jenkinsfile` |
 | Lightweight checkout | on (the job does its own checkout of `GIT_REF`) |
 | Build Triggers | none |

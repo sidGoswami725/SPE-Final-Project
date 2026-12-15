@@ -26,7 +26,7 @@ pipeline {
     }
 
     parameters {
-        string(name: 'GIT_REF', defaultValue: 'feat/retraining-pipeline', trim: true,
+        string(name: 'GIT_REF', defaultValue: 'main', trim: true,
                description: 'Branch name or full commit SHA to train from')
         choice(name: 'CANDIDATE_CONFIG',
                choices: ['ml/configs/candidate-lr-2008-2023.yaml', 'ml/configs/candidate-lr.yaml'],
