@@ -11,12 +11,12 @@ section 2 bundle format and `metadata.json` example, and the library bullet in s
 bundles as `ipl_core.model` loads them today. The other sections are unchanged; the pending revision 6–9
 texts remain in `ml/reports/contracts-rev*-text.md`.
 
-**Update 2026-12-14 (amendment A11, between-season retraining; proposed on branch
-`feat/retraining-pipeline`, for review):** a candidate's training window is configurable within 2008–2023,
-and a second frozen gate set `validation-v2` (the 2024 and 2025 seasons) compares a candidate trained up to
-2023 with the champion. Changed: the test-split row in section 1, the gate and candidate metadata bullets in
-section 2, and section 7 (new subsection "Amendment A11"). The approved M5-5 rule itself (margins,
-bootstrap, decisions, human approval, first-model and reset rules) is unchanged.
+**Update 2026-12-14 (amendment A11, between-season retraining; approved 2026-12-15):** a candidate's
+training window is configurable within 2008–2023, and a second frozen gate set `validation-v2` (the 2024
+and 2025 seasons) compares a candidate trained up to 2023 with the champion. Changed: the test-split row in
+section 1, the gate and candidate metadata bullets in section 2, and section 7 (new subsection "Amendment
+A11"). The approved M5-5 rule itself (margins, bootstrap, decisions, human approval, first-model and reset
+rules) is unchanged.
 
 | Area | Owner | Consumers |
 |---|---|---|
@@ -511,8 +511,9 @@ splits (2008–2023), ending before the first season of the frozen set their con
 frozen-set match among their rows.
 
 **Compare mode (a champion exists and loads):**
-- **Bootstrap:** for each primary metric, the per-match difference d = candidate − champion over the 71
-  usable matches; mean and 95% percentile interval [lo, hi] from **2000 paired resamples of matches**,
+- **Bootstrap:** for each primary metric, the per-match difference d = candidate − champion over the
+  usable matches of the frozen set in use (71 for `validation-v1`, 138 for `validation-v2`); mean and 95%
+  percentile interval [lo, hi] from **2000 paired resamples of matches**,
   fixed seed 20261205, recorded in the report.
 - **Margins:** δ = **0.005** for match-weighted log-loss and δ = **0.002** for match-weighted Brier.
 - **Classification per metric:** **non-inferior** if hi ≤ δ; otherwise **regression** if lo > 0;
@@ -552,7 +553,7 @@ result, outcome and label). It never describes the result as independent validat
 1 failed, 2 error (invalid set or bundle, leakage, missing files), 3 passed but inconclusive (needs human
 approval). On failure or error nothing is promoted and the deployed champion stays in place.
 
-### Amendment A11: between-season retraining (proposed 2026-12-14)
+### Amendment A11: between-season retraining (proposed 2026-12-14, approved 2026-12-15)
 
 The champion has been trained on 2008–2022 only. A11 lets a candidate add a completed season and be compared
 with the champion on later seasons that neither model was trained on.
@@ -577,8 +578,16 @@ with the champion on later seasons that neither model was trained on.
     needs another, later frozen set (a new name and a new amendment).
   - A candidate trained on 2023 serves Historical Replay of 2023 matches in-sample, as the champion
     already does for 2008–2022.
-- Promotion stays the reviewed change of section 2: `ml/promote.py` writes `models/` only on a pass (an
-  inconclusive pass only with explicit human approval), and the change reaches `main` only through review.
+- **Training never promotes.** A candidate is trained either on the ML machine or by the manually triggered
+  Jenkins job `ipl-ml-retrain` (`ci/retrain.Jenkinsfile`, see "CI flow"). A completed training run never
+  changes the champion: the candidate is staged in the gitignored `ml/outputs/candidates/`, and
+  `ml/promote.py` writes `models/` only on a pass and only when run without `--dry-run`. A `failed` result
+  (regression, `failed (inconclusive)` or no change) or an error leaves `models/` and `champion.json`
+  unchanged, and a `passed (inconclusive)` result needs explicit human approval (`--accept-inconclusive`).
+  Promotion is a human step, and every promotion reaches `main` only as a reviewed change (section 2).
+- **The deployment pipeline verifies; it never trains or promotes.** Its Quality gate stage re-checks the
+  committed champion (`--check-champion`, see "CI flow") and stops the build before any image is built or
+  deployed if the champion does not pass.
 
 ### CI flow
 
@@ -593,7 +602,18 @@ with the champion on later seasons that neither model was trained on.
   champion's `gate.eval_set` (`validation-v1` when there is no gate record), so the Jenkins command does not
   change when a champion is promoted on `validation-v2`. Any failure stops the build before images are
   built, published or deployed. The report is archived.
-- Training and promotion run on the ML machine, never in Jenkins; the gate stage only reads.
+- The `main` pipeline never trains or promotes; its gate stage only reads.
+- **Retraining job** `ipl-ml-retrain` (`ci/retrain.Jenkinsfile`; amendment A11): a separate job, started by
+  hand, with no webhook and no credentials. On the same agent it checks out a branch or commit, rebuilds the
+  processed dataset from the recorded snapshot, verifies the frozen set named in the candidate's
+  configuration, trains one candidate, and runs the unchanged gate with
+  `ml/promote.py <candidate> --eval-set <set> --dry-run`. Builds end as follows:
+  - **Rejected** (exit 1) or **gate error** (exit 2): the build fails.
+  - **`passed (inconclusive)`** (exit 3): the build is unstable, and the result needs explicit human approval.
+  - **Pass** (exit 0): the build succeeds, and nothing is promoted.
+
+  Every build archives the candidate and the reports, and checks that `models/` and `champion.json` are
+  byte-identical to the checkout. Promotion stays the human step above.
 - Multibranch PR builds with a required GitHub status check are a **deferred enhancement**; until then
   the promotion commit is reviewed before it is pushed to `main`, and the gate stage blocks deployment of
   a champion that does not pass.

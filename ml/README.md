@@ -224,5 +224,8 @@ python ml/promote.py ml/outputs/candidates/<version> --eval-set validation-v2   
   test seasons, reported before this set existed, so gate results on it are operational comparisons, not
   independent evaluation evidence. A candidate selected with it has no untouched test season left (2026 was
   used by M8.2 and M8.2.1). A candidate trained on 2023 replays 2023 matches in-sample.
-- **Not done here.** Promotion of a real candidate, and any Jenkins stage that trains candidates, are separate
-  reviewed steps (the contract's CI flow still says training and promotion run on the ML machine).
+- **In Jenkins.** The manually triggered job `ipl-ml-retrain` (`ci/retrain.Jenkinsfile`, `docs/jenkins.md`)
+  runs the first three commands above, after rebuilding the processed dataset, and archives the candidate
+  and the gate report. It never runs the fourth, so promoting a candidate stays a human step: run
+  `ml/promote.py` without `--dry-run` (with `--accept-inconclusive` only for an approved inconclusive pass),
+  then open a reviewed pull request.
