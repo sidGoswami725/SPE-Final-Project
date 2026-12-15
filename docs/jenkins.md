@@ -26,9 +26,10 @@ Desktop Kubernetes.
 | Publish to Docker Hub | Logs in with the Docker Hub user and token (`dockerhub-credentials`, or Vault with `SECRETS_FROM=vault`; token on stdin, per-build Docker config). For each image: tag not on Docker Hub → push; tag already there → **not overwritten**: pulled and its revision label checked. Records the digests in `.ci/image-digests.txt` (archived) | stop: nothing is deployed |
 | Deploy to Kubernetes | Checks that `SIMULATION_SECRET` (`ipl-simulation-secret`, or Vault) is the secret the running backend uses (hash comparison, prints only match/differs), then `ansible-playbook ansible/playbooks/deploy.yml -e app_image_tag=<sha12> -e app_build_number=<build> -e image_source=registry -e smoke_expected_model_version=<version in models/champion.json>` (the smoke test then requires `/version` to report that champion) | Ansible rolls back to the previous version, verifies it and fails, so the build fails |
 
-The quality gate only verifies what is committed: training a candidate and promoting it happen on the ML
-machine (`ml/README.md`, "Quality gate and model promotion"); a promotion reaches the cluster as a normal
-commit to `main`. Gate exit codes: 0 passed, 1 failed, 2 error (invalid set or bundle).
+The quality gate only verifies what is committed. This pipeline never trains or promotes. A candidate is
+trained on the ML machine or by the separate, manually started job `ipl-ml-retrain`
+([Retraining job](#retraining-job-ipl-ml-retrain)). A promotion is a human step and reaches the cluster as
+a normal reviewed commit to `main`. Gate exit codes: 0 passed, 1 failed, 2 error (invalid set or bundle).
 
 Both test stages publish JUnit results ("Test Result" in the build). `post` always deletes the Docker
 login (per-build config) and the two test images, and archives the digest file. Images are never tagged
@@ -50,6 +51,126 @@ Pipeline job, *Definition: Pipeline script from SCM*:
 | Lightweight checkout | off |
 | Build Triggers | *GitHub hook trigger for GITScm polling* (also set by `triggers { githubPush() }`) |
 | Parameters | `SECRETS_FROM` (`jenkins` default, `vault`), defined by the `Jenkinsfile`; *Build with Parameters* appears after the first build with it |
+
+## Retraining job (`ipl-ml-retrain`)
+
+Between seasons, a second, **manually started** job trains one candidate model and runs the unchanged
+quality gate on it ([contracts.md](contracts.md) section 7, amendment A11; [ml/README.md](../ml/README.md)).
+It is defined by `ci/retrain.Jenkinsfile` and runs on the same `wsl2-agent`, outside Docker, because
+`ml/train_candidate.py` records the training commit and whether the tree was clean with git, and the test
+image has neither git nor `.git`. Python 3.12.16, the champion's training version, and the pinned libraries
+of `ipl_core[ml]` are installed by uv under `/root/jenkins-agent/tools/ipl-ml-retrain` (once; later
+builds reuse them) and into the build's own `.ci/venv`. Nothing is installed system-wide.
+
+**It never promotes.** It runs `ml/promote.py` only with `--dry-run`. It has no credentials, so it cannot
+push to GitHub or Docker Hub. It builds no image, deploys nothing, and leaves `models/` and
+`models/champion.json` untouched; a stage checks that they are byte-identical to the checkout.
+
+### Stages
+
+| Stage | What it does | On failure |
+|---|---|---|
+| Checkout | `GIT_REF` (branch or full SHA) from `REPO_URL`, detached, `git clean -ffdx`; build name `#<n> <sha12>` | stop |
+| Verify checkout | Tree clean; config, ML scripts, `data/manifest.yaml` and `models/champion.json` present; records the champion files' SHA-256 | stop |
+| Python 3.12.16 | uv-managed Python 3.12.16, `.ci/venv` with `./ipl_core[ml]`; versions in `environment.txt` | stop |
+| Build dataset | Recorded snapshot (`data/snapshots/`) → `scripts/prepare_dataset.py` → `ml/build_datasets.py` (`data/processed/states-v2/`). The tracked `ml/reports/dataset-report.md` must come out byte-identical | stop |
+| Verify evaluation set | The frozen set named by the config's `eval_set` (`validation-v2` for the 2008–2023 config): `ml/freeze_eval_set.py --name <set> --verify` | stop |
+| Train candidate | `ml/train_candidate.py --config <CANDIDATE_CONFIG>`; exactly one staged candidate, whose metadata must record this commit and `code_dirty: false` | stop |
+| Quality gate | `ml/promote.py <candidate> --eval-set <set> --dry-run --report gate-report.json`: the unchanged gate (margins, bootstrap, decisions). Then: tree still clean, champion files unchanged, archive collected | see below |
+
+How the gate's exit code sets the build result:
+
+| Gate result (`promote.py` exit) | Build result | Meaning |
+|---|---|---|
+| `passed (non-inferior)` (0) | SUCCESS | Eligible for a human-reviewed promotion. Nothing was promoted |
+| `passed (inconclusive)` (3) | UNSTABLE | Promotion needs explicit human approval (`--accept-inconclusive`) and a reviewed PR |
+| `failed (regression)`, `failed (inconclusive)`, `failed (no change)` (1) | FAILURE | Rejected; stop here |
+| error (2) | FAILURE | Invalid set or bundle; nothing was decided |
+
+### Archived artifacts (`.ci/retrain/`, every build, also when it fails)
+
+| File | Content |
+|---|---|
+| `summary.json` | Commit, ref, config, candidate version, window, matches, `model_sha256`, eval set and checksum, gate exit code, outcome, match-weighted metrics of both models, differences with 95% intervals |
+| `gate-report.json` | The gate's full report, as written by `ml/promote.py` |
+| `gate-exit-code.txt` | `promote.py`'s exit code |
+| `candidate/` | The staged bundle (`model.joblib`, `metadata.json`) |
+| `checksums.sha256` | SHA-256 of the candidate files, dataset manifest, eval-set manifest, snapshot archive, `champion.json` and gate report |
+| `champion-before.sha256` | Champion files at checkout (compared again after the gate) |
+| `dataset-manifest.json`, `eval-set-manifest.json`, `eval-set.txt` | Processed-dataset manifest; frozen set used and its manifest |
+| `environment.txt` | `uv pip freeze` of the training environment |
+| `logs/*.log` | `prepare-dataset`, `build-datasets`, `eval-set-verify`, `train-candidate`, `quality-gate` |
+
+Artifacts of the last 10 builds are kept (`buildDiscarder`).
+
+### Running it
+
+*Build with Parameters* (no webhook, no schedule):
+
+| Parameter | Default | |
+|---|---|---|
+| `GIT_REF` | `feat/retraining-pipeline` | Branch or full commit SHA; use `main` once the branch is merged |
+| `CANDIDATE_CONFIG` | `ml/configs/candidate-lr-2008-2023.yaml` | Or `ml/configs/candidate-lr.yaml` (2008–2022 window, `validation-v1`) |
+| `REPO_URL` | `https://github.com/sidGoswami725/SPE-Final-Project.git` | Read-only, public. For an unpushed branch, see below |
+
+The first build also downloads uv and Python 3.12.16 (a few minutes). Builds do not run concurrently.
+
+An unpushed branch can be built from a root-owned bare mirror on the agent. Git refuses to read a
+repository under `/mnt/c` that the Windows user owns, and this way the global git configuration stays as
+it is. In WSL as root:
+
+```bash
+R="/mnt/c/Users/Sid/Documents/SPE - Final - Project-Consolidated"   # the Windows checkout
+T=$(mktemp); printf '[safe]\n\tdirectory = %s/.git\n' "$R" > "$T"
+GIT_CONFIG_GLOBAL="$T" git clone -q --bare "$R" /root/ipl-retrain-src.git; rm -f "$T"
+```
+
+Then set `REPO_URL=/root/ipl-retrain-src.git`. Refresh the mirror with the same `GIT_CONFIG_GLOBAL`
+prefix: `git --git-dir=/root/ipl-retrain-src.git fetch -q origin '+refs/heads/*:refs/heads/*'`.
+
+### Job configuration
+
+*New Item > Pipeline*, name `ipl-ml-retrain`, *Definition: Pipeline script from SCM*:
+
+| Field | Value |
+|---|---|
+| SCM | Git, `https://github.com/sidGoswami725/SPE-Final-Project` (public, no credentials) |
+| Branch Specifier | `*/feat/retraining-pipeline` (`*/main` after the merge) |
+| Script Path | `ci/retrain.Jenkinsfile` |
+| Lightweight checkout | on (the job does its own checkout of `GIT_REF`) |
+| Build Triggers | none |
+
+Before the branch is on GitHub, *Definition: Pipeline script* with the contents of
+`ci/retrain.Jenkinsfile` pasted in does the same. The first build of a new job only registers the
+parameters: Jenkins does not pass them to its shell steps yet, so it fails at Checkout with
+`REPO_URL: unbound variable`. Every later build is started with *Build with Parameters*.
+
+### After a successful build: human-reviewed promotion
+
+Jenkins stops at the gate. To promote, on the ML machine (or the agent), from a clean checkout of the
+same commit:
+
+1. Review `summary.json` and `gate-report.json` (outcome, both models' metrics, intervals, the A11
+   limitations).
+2. Copy the archived `candidate/` into `ml/outputs/candidates/<version>/` and check the files against
+   `checksums.sha256`.
+3. `python ml/promote.py ml/outputs/candidates/<version> --eval-set validation-v2`, adding
+   `--accept-inconclusive` only for an approved `passed (inconclusive)` result. This writes `models/` and
+   `models/champion.json`.
+4. Commit the new bundle, `champion.json` and the gate report on a branch, then open a pull request and
+   have it reviewed.
+5. Merging to `main` starts the normal pipeline: its Quality gate stage re-checks the new champion
+   (`--check-champion`) before anything is built or deployed.
+
+### Why it is a separate job
+
+- **No path from a training run to deployment.** The `main` pipeline deploys only committed, reviewed
+  models. A training job inside it could put an unreviewed model one step from production.
+- **The two jobs need different triggers and resources.** The `main` pipeline runs on every push and must
+  stay fast. Retraining runs a few times a season, on demand, and takes minutes of CPU.
+- **Neither job changes the other.** The `main` pipeline and its `--check-champion` stage are unchanged.
+  The retraining job holds no credentials, while the `main` pipeline keeps the Docker Hub, Vault and
+  cluster access it already has.
 
 ## Credentials
 

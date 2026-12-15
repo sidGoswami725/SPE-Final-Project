@@ -1,21 +1,26 @@
-"""MLOps quality gate: compare a candidate model bundle with the champion on the frozen 2023 evaluation set.
+"""MLOps quality gate: compare a candidate model bundle with the champion on a frozen evaluation set.
 
 Usage (from the repository root):
 
-    python ml/quality_gate.py --candidate <bundle dir> [--champion <bundle dir>] [--report PATH]
-    python ml/quality_gate.py --candidate <bundle dir> --first-model [--report PATH]
+    python ml/quality_gate.py --candidate <bundle dir> [--champion <bundle dir>] [--eval-set NAME] [--report PATH]
+    python ml/quality_gate.py --candidate <bundle dir> --first-model [--eval-set NAME] [--report PATH]
     python ml/quality_gate.py --check-champion [--models-dir models] [--report PATH]      # Jenkins
 
 Without --champion, the candidate is compared with the bundle named by models/champion.json. This script only
 reads and reports: it never writes to models/. Promotion is ml/promote.py, which runs this same gate.
 
-Rules (docs/contracts.md section 7; the approved M5-5 rule):
+Rules (docs/contracts.md section 7; the approved M5-5 rule and amendment A11):
 
-- Evaluation set: data/eval/validation-v1/, the 74 original Cricsheet files of the 2023 season. Its set checksum
-  is pinned below (EVAL_SET_CHECKSUM); every file, the file list and the usable/excluded counts are verified
-  before any score is computed. States are built with the installed ipl_core, exactly as for training.
-  It is a development-validation / regression set, not independent evaluation evidence (PURPOSE).
-- Leakage: a bundle trained on 2023 or later is refused (the gate would score it on its own training matches).
+- Evaluation sets: only the frozen sets registered in EVAL_SETS, each with its seasons and its set checksum
+  pinned below; every file, the file list, the seasons and the usable/excluded counts are verified before any
+  score is computed. States are built with the installed ipl_core, exactly as for training.
+  - validation-v1 (the default): the 74 original Cricsheet files of the 2023 season.
+  - validation-v2 (A11, between-season retraining): the original Cricsheet files of the 2024 and 2025 seasons,
+    for candidates trained up to 2023. These seasons were the champion's one-time M4 test set.
+  Each set is a development-validation / regression set, not independent evaluation evidence (its purpose).
+- --check-champion uses the set recorded in champion.json's gate record (the default set when there is none).
+- Leakage: a bundle trained on any season from the evaluation set's first season onwards is refused (the gate
+  would score it on its own training matches).
 - Compare mode: paired match-level bootstrap of d = candidate - champion for match-weighted log-loss and Brier,
   2000 resamples, fixed seed, 95% percentile interval [lo, hi]; margins 0.005 (log-loss) and 0.002 (Brier).
   Per metric: non-inferior if hi <= margin; otherwise regression if lo > 0; otherwise inconclusive.
@@ -53,16 +58,56 @@ from ipl_core.parse import parse_match
 from ipl_core.states import match_states
 from snapshot import REPO_ROOT
 
-# ---- the frozen evaluation set (written once by ml/freeze_eval_set.py) ----
-EVAL_SET_NAME = "validation-v1"
-EVAL_SET_DIR = REPO_ROOT / "data" / "eval" / EVAL_SET_NAME
-EVAL_SEASONS = (2023,)
-EVAL_SET_CHECKSUM = "sha256:e687214e8fedbea4dc5c9e3b483003c7720499a37f8083e268747d2ae0c5f042"
+# ---- the frozen evaluation sets (each written once by ml/freeze_eval_set.py) ----
+EVAL_ROOT = REPO_ROOT / "data" / "eval"
+
+
+@dataclass(frozen=True)
+class EvalSetSpec:
+    """A registered frozen evaluation set: its directory name, seasons, pinned set checksum and purpose."""
+    name: str
+    seasons: tuple[int, ...]
+    checksum: str
+    purpose: str
+
+    @property
+    def path(self) -> Path:
+        return EVAL_ROOT / self.name
+
+
+EVAL_SETS = {spec.name: spec for spec in (
+    EvalSetSpec(
+        name="validation-v1",
+        seasons=(2023,),
+        checksum="sha256:e687214e8fedbea4dc5c9e3b483003c7720499a37f8083e268747d2ae0c5f042",
+        purpose=("Development-validation / regression set. These are the same 2023 matches used to select the M4 "
+                 "model. Gate results on this set compare a candidate with the champion operationally; they are not "
+                 "independent evaluation evidence. Independent evidence for a bundle is its recorded 2024-2025 test "
+                 "result, where one exists."),
+    ),
+    EvalSetSpec(
+        name="validation-v2",
+        seasons=(2024, 2025),
+        checksum="sha256:b3438a548c5db9bbb53749403e232935e7c74cf9eec23413c60fe8765f035a0b",
+        purpose=("Between-season retraining regression set (docs/contracts.md amendment A11): the 2024 and 2025 "
+                 "seasons, for comparing a candidate trained up to 2023 with the champion trained up to 2022 on the "
+                 "same matches, which neither was trained on. These seasons were the champion's one-time M4 test set "
+                 "and were reported before this set existed, so gate results on it compare models operationally; "
+                 "they are not independent evaluation evidence. A candidate selected with this set has no untouched "
+                 "test season left: 2026 was used by the M8.2 evaluation and the M8.2.1 adaptation experiment."),
+    ),
+)}
+DEFAULT_EVAL_SET = "validation-v1"     # unchanged default: the set the current champion's check uses
+
+# The default set under its original names (used by the tests, ml/train_candidate.py and older reports).
+EVAL_SET_NAME = DEFAULT_EVAL_SET
+EVAL_SET_DIR = EVAL_SETS[DEFAULT_EVAL_SET].path
+EVAL_SEASONS = EVAL_SETS[DEFAULT_EVAL_SET].seasons
+EVAL_SET_CHECKSUM = EVAL_SETS[DEFAULT_EVAL_SET].checksum
+PURPOSE = EVAL_SETS[DEFAULT_EVAL_SET].purpose
 MANIFEST_FILE, README_FILE = "manifest.json", "README.md"
-PURPOSE = ("Development-validation / regression set. These are the same 2023 matches used to select the M4 "
-           "model. Gate results on this set compare a candidate with the champion operationally; they are not "
-           "independent evaluation evidence. Independent evidence for a bundle is its recorded 2024-2025 test "
-           "result, where one exists.")
+PINNED = "pinned"                      # load_eval_set: use the checksum pinned for the set
+
 
 # ---- the approved rule (docs/contracts.md section 7, M5-5); none of these values is tuned here ----
 PRIMARY_METRICS = ("log_loss", "brier")
@@ -92,11 +137,24 @@ class EvalSet:
     checksum: str
     manifest: dict
     rows: pd.DataFrame          # match_id, FEATURE_COLUMNS, label: every non-terminal state of every usable match
+    spec: EvalSetSpec = EVAL_SETS[DEFAULT_EVAL_SET]
+
+    @property
+    def seasons(self) -> tuple[int, ...]:
+        return self.spec.seasons
 
     def describe(self) -> dict:
         return {"name": self.manifest["eval_set"], "checksum": self.checksum, "seasons": self.manifest["seasons"],
                 "matches": self.manifest["counts"]["matches"], "usable_matches": self.manifest["counts"]["usable"],
-                "states": int(len(self.rows)), "purpose": PURPOSE}
+                "states": int(len(self.rows)), "purpose": self.spec.purpose}
+
+
+def eval_set_spec(name: str) -> EvalSetSpec:
+    """The registered set `name`; an unregistered name is an error (an unpinned set never decides anything)."""
+    try:
+        return EVAL_SETS[name]
+    except (KeyError, TypeError):
+        raise GateError(f"unknown evaluation set {name!r}; registered frozen sets: {sorted(EVAL_SETS)}") from None
 
 
 def sha256_hex(data: bytes) -> str:
@@ -125,8 +183,9 @@ def summarise(matches: list[Match]) -> dict:
 
 
 def state_rows(matches: list[Match]) -> pd.DataFrame:
-    """The evaluation rows, built exactly like ml/build_datasets.py builds validation.csv: chronological,
-    every state of a usable, decided match except its terminal state."""
+    """The evaluation rows, built exactly like ml/build_datasets.py builds a split's CSV (validation.csv for
+    validation-v1, test.csv for validation-v2): chronological, every state of a usable, decided match except
+    its terminal state."""
     rows = []
     for m in sorted(matches, key=chronological_key):
         if m.excluded_reason is not None:
@@ -138,9 +197,15 @@ def state_rows(matches: list[Match]) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=["match_id", *FEATURE_COLUMNS, "label"])
 
 
-def load_eval_set(path: Path = EVAL_SET_DIR, expected_checksum: str | None = EVAL_SET_CHECKSUM) -> EvalSet:
-    """Verify the frozen set (pinned checksum, every file, file list, seasons, counts) and build its states."""
-    path = Path(path)
+def load_eval_set(path: Path | None = None, expected_checksum: str | None = PINNED, *,
+                  name: str = DEFAULT_EVAL_SET) -> EvalSet:
+    """Verify the registered frozen set `name` (pinned checksum, every file, file list, seasons, counts) and
+    build its states. `path` defaults to the set's directory; `expected_checksum` to its pinned checksum (None
+    skips only the pin, for tests of the other checks)."""
+    spec = eval_set_spec(name)
+    path = spec.path if path is None else Path(path)
+    if expected_checksum == PINNED:
+        expected_checksum = spec.checksum
     try:
         manifest = json.loads((path / MANIFEST_FILE).read_text(encoding="utf-8"))
     except FileNotFoundError:
@@ -155,8 +220,12 @@ def load_eval_set(path: Path = EVAL_SET_DIR, expected_checksum: str | None = EVA
     if expected_checksum is not None and recorded_checksum != expected_checksum:
         raise GateError(f"evaluation set {path} has checksum {recorded_checksum}, the gate requires "
                         f"{expected_checksum}; the frozen set is never modified (a new set needs a new name)")
-    if list(seasons) != list(EVAL_SEASONS):
-        raise GateError(f"evaluation set {path} covers seasons {seasons}, the gate uses {list(EVAL_SEASONS)}")
+    if manifest.get("eval_set") != spec.name:
+        raise GateError(f"evaluation set {path} is named {manifest.get('eval_set')!r} in its manifest, "
+                        f"expected {spec.name!r}")
+    if list(seasons) != list(spec.seasons):
+        raise GateError(f"evaluation set {path} covers seasons {seasons}, the gate uses {list(spec.seasons)} "
+                        f"for {spec.name}")
 
     on_disk = {p.name for p in path.iterdir() if p.name not in (MANIFEST_FILE, README_FILE)}
     missing, extra = sorted(set(expected_files) - on_disk), sorted(on_disk - set(expected_files))
@@ -175,7 +244,7 @@ def load_eval_set(path: Path = EVAL_SET_DIR, expected_checksum: str | None = EVA
     checksum = set_checksum(hashes)
     if checksum != recorded_checksum:
         raise GateError(f"evaluation set {path}: set checksum {checksum} does not match the manifest")
-    off_season = sorted(m.match_id for m in matches if m.season not in EVAL_SEASONS)
+    off_season = sorted(m.match_id for m in matches if m.season not in spec.seasons)
     if off_season:
         raise GateError(f"evaluation set {path} holds matches from other seasons: {off_season[:5]}")
     counts = summarise(matches)
@@ -183,7 +252,7 @@ def load_eval_set(path: Path = EVAL_SET_DIR, expected_checksum: str | None = EVA
         raise GateError(f"evaluation set {path}: the installed ipl_core finds {counts}, the manifest records "
                         f"{recorded_counts}. ipl_core changed its rules; that needs a contract change, not a "
                         "silently re-based gate")
-    return EvalSet(path=path, checksum=checksum, manifest=manifest, rows=state_rows(matches))
+    return EvalSet(path=path, checksum=checksum, manifest=manifest, rows=state_rows(matches), spec=spec)
 
 
 # --------------------------------------------------------------------------------------------------
@@ -197,8 +266,9 @@ def load(path: Path) -> Bundle:
         raise GateError(f"bundle {path} cannot be used: {exc}") from exc
 
 
-def check_no_leakage(bundle: Bundle) -> None:
-    """Refuse a bundle trained on any evaluation season: the gate would score it on its own training matches."""
+def check_no_leakage(bundle: Bundle, eval_seasons: tuple[int, ...] = EVAL_SEASONS) -> None:
+    """Refuse a bundle trained on any season from the evaluation set's first season onwards: the gate would score
+    it on its own training matches (or on matches older than some it trained on)."""
     training, split = bundle.metadata.get("training"), bundle.metadata.get("split")
     try:
         last = int(training["seasons"][1])
@@ -206,9 +276,9 @@ def check_no_leakage(bundle: Bundle) -> None:
     except (KeyError, IndexError, TypeError, ValueError):
         raise GateError(f"bundle {bundle.version} does not record its training seasons "
                         "(training.seasons, split.train_until); the gate cannot rule out leakage") from None
-    if max(last, train_until) >= min(EVAL_SEASONS):
+    if max(last, train_until) >= min(eval_seasons):
         raise GateError(f"bundle {bundle.version} was trained on seasons up to {max(last, train_until)}; the "
-                        f"gate evaluates {list(EVAL_SEASONS)}, so its result would be in-sample. Not gated.")
+                        f"gate evaluates {list(eval_seasons)}, so its result would be in-sample. Not gated.")
 
 
 def predict(bundle: Bundle, rows: pd.DataFrame) -> np.ndarray:
@@ -280,7 +350,7 @@ def compare(candidate: Bundle, champion: Bundle, eval_set: EvalSet, *, resamples
             seed: int = BOOTSTRAP_SEED) -> dict:
     """Compare mode: the candidate against the champion on the same matches."""
     for bundle in (candidate, champion):
-        check_no_leakage(bundle)
+        check_no_leakage(bundle, eval_set.seasons)
     rows = eval_set.rows
     p_cand, p_champ = predict(candidate, rows), predict(champion, rows)
     extra = {"champion": describe(champion),
@@ -304,7 +374,7 @@ def compare(candidate: Bundle, champion: Bundle, eval_set: EvalSet, *, resamples
 def first_model(candidate: Bundle, eval_set: EvalSet, *, resamples: int = BOOTSTRAP_RESAMPLES,
                 seed: int = BOOTSTRAP_SEED, mode: str = "first_model") -> dict:
     """First-model (and reset) mode: at least 10% better than the base-rate predictor in both primary metrics."""
-    check_no_leakage(candidate)
+    check_no_leakage(candidate, eval_set.seasons)
     try:
         p = float(candidate.metadata["base_rate"]["p"])
     except (KeyError, TypeError, ValueError):
@@ -345,6 +415,18 @@ def exit_code(report: dict, *, approved: bool = False) -> int:
 # Jenkins: verify the committed champion
 # --------------------------------------------------------------------------------------------------
 
+def champion_eval_set_name(models_dir: Path) -> str:
+    """The evaluation set the committed champion was gated on: its gate record's `eval_set`, or the default set
+    when there is no gate record (a champion set before the gate existed). check_champion verifies the rest."""
+    try:
+        gate = json.loads((models_dir / CHAMPION_FILE).read_text(encoding="utf-8")).get("gate")
+    except (OSError, ValueError, AttributeError):
+        return DEFAULT_EVAL_SET          # check_champion reports the unreadable pointer
+    if isinstance(gate, dict) and "eval_set" in gate:
+        return gate["eval_set"]
+    return DEFAULT_EVAL_SET
+
+
 def check_champion(models_dir: Path, eval_set: EvalSet) -> tuple[dict, int]:
     """Re-run the gate that admitted the committed champion; any mismatch fails the build before deployment.
 
@@ -370,9 +452,9 @@ def check_champion(models_dir: Path, eval_set: EvalSet) -> tuple[dict, int]:
         return report, exit_code(report)
     if not isinstance(gate, dict) or gate.get("result") != PASSED:
         raise GateError(f"{pointer}: invalid gate record {gate!r}")
-    if gate.get("eval_set_checksum") != eval_set.checksum:
-        raise GateError(f"{pointer}: the champion was gated on evaluation set {gate.get('eval_set_checksum')}, "
-                        f"this gate uses {eval_set.checksum}")
+    if gate.get("eval_set_checksum") != eval_set.checksum or gate.get("eval_set", eval_set.spec.name) != eval_set.spec.name:
+        raise GateError(f"{pointer}: the champion was gated on evaluation set {gate.get('eval_set')} "
+                        f"({gate.get('eval_set_checksum')}), this gate uses {eval_set.spec.name} ({eval_set.checksum})")
     recorded_report = models_dir / champion.version / str(gate.get("report", ""))
     if gate.get("report_sha256") and (not recorded_report.is_file()
                                        or "sha256:" + sha256_hex(recorded_report.read_bytes()) != gate["report_sha256"]):
@@ -431,11 +513,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--champion", type=Path, help="champion bundle directory (default: models/champion.json)")
     parser.add_argument("--first-model", action="store_true", help="compare with the base rate instead")
     parser.add_argument("--models-dir", type=Path, default=REPO_ROOT / "models")
-    parser.add_argument("--eval-set", type=Path, default=EVAL_SET_DIR)
+    parser.add_argument("--eval-set", choices=sorted(EVAL_SETS), metavar="NAME",
+                        help=f"registered frozen evaluation set: {', '.join(sorted(EVAL_SETS))} (default "
+                             f"{DEFAULT_EVAL_SET}; with --check-champion, the set recorded in champion.json)")
     parser.add_argument("--report", type=Path, help="write the JSON report here")
     args = parser.parse_args(argv)
     try:
-        eval_set = load_eval_set(args.eval_set)
+        name = args.eval_set or (champion_eval_set_name(args.models_dir) if args.check_champion else DEFAULT_EVAL_SET)
+        eval_set = load_eval_set(name=name)
         if args.check_champion:
             report, code = check_champion(args.models_dir, eval_set)
         else:

@@ -18,6 +18,7 @@ redistributed under the same licence. The full licence text ships with every dow
 | `raw/` | **no** (gitignored) | The downloaded archive (`ipl_json-<YYYYMMDD>.zip`) and its extraction (`ipl_json/`). Kept on the training machine only |
 | `fixtures/` | yes | Small real Cricsheet matches used by the `ipl_core` tests |
 | `eval/validation-v1/` | yes | Frozen quality-gate evaluation set: the 74 original 2023 match files, `manifest.json`, `README.md` (`docs/contracts.md`, section 7; written once by `ml/freeze_eval_set.py`) |
+| `eval/validation-v2/` | yes | Frozen quality-gate evaluation set for between-season retraining (amendment A11): the 145 original 2024–2025 match files, `manifest.json`, `README.md` (written once by `ml/freeze_eval_set.py --name validation-v2`) |
 | `replay/` | yes | Curated matches for historical replay (`docs/contracts.md`, section 3) |
 
 ## Reproducing the snapshot

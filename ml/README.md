@@ -16,9 +16,9 @@ does not use it. Cricket logic and features live in `ipl_core`, so these scripts
 | `configs/m4.yaml` | M4 | The M4 experiment: seed, grids, weighting experiment, analysis groups |
 | `package_bundle.py` | M5 | Package the frozen M4 model (byte copy, checksum-verified) as `models/<version>/`; `--set-champion` updates `models/champion.json` |
 | `evaluate_holdout.py` | M8.2 | One-time evaluation of the champion on the 2026 season (`--reproduce` re-checks it; `--write-report` re-renders the report from the record) |
-| `freeze_eval_set.py` | Task 5 | Run once: copy the 74 original 2023 files into `data/eval/validation-v1/` with a checksummed manifest (`--verify` rebuilds it byte for byte) |
-| `train_candidate.py`, `configs/candidate-lr.yaml` | Task 5 | Train one candidate bundle on the train split (2008–2022) into the gitignored `ml/outputs/candidates/` (`--compare-with <bundle>` checks reproducibility) |
-| `quality_gate.py` | Task 5 | The quality gate: candidate vs champion on the frozen 2023 set; `--check-champion` is the Jenkins stage |
+| `freeze_eval_set.py` | Task 5, A11 | Run once per set: copy the original files of a registered set's seasons into `data/eval/<name>/` with a checksummed manifest: `validation-v1` (2023, 74 files), `validation-v2` (2024–2025, 145 files) (`--verify` rebuilds it byte for byte) |
+| `train_candidate.py`, `configs/candidate-lr.yaml`, `configs/candidate-lr-2008-2023.yaml` | Task 5, A11 | Train one candidate bundle on its configured window (`training_seasons`: 2008–2022 for the champion's configuration, 2008–2023 for the between-season retrain) into the gitignored `ml/outputs/candidates/` (`--compare-with <bundle>` checks reproducibility) |
+| `quality_gate.py` | Task 5, A11 | The quality gate: candidate vs champion on a registered frozen set (`--eval-set`, default `validation-v1`); `--check-champion` is the Jenkins stage |
 | `promote.py` | Task 5 | Gate a candidate and, only if it passes, add it to `models/` and replace `models/champion.json` atomically |
 | `adaptive_experiment.py`, `adaptive_report.py`, `configs/m8-adaptive.yaml` | M8.2.1 | Research-only chronological adaptation experiment on 2026, pre-registered; run once (`--reproduce`, `--write-report` as above) |
 
@@ -181,6 +181,8 @@ rename) and replaces `champion.json` atomically after validating it, with `previ
 outcome, human approval, the set checksum and the report's SHA-256. On rejection or any error, `models/`
 is unchanged; if the pointer write fails, the new bundle directory is removed again.
 
+**Between-season retraining (amendment A11).** See the section below.
+
 **5. Deployment.** Review, commit and push the new bundle and `champion.json`. Jenkins re-runs the gate
 (`--check-champion`) before building images; the runtime image contains `models/` and the backend loads the
 champion at startup, so the rolling update, smoke tests and automatic rollback apply unchanged. Jenkins
@@ -191,3 +193,39 @@ champion).
 Retraining the champion's configuration reproduces the champion (identical predictions; here also an
 identical file), so the gate reports "no change" and nothing is promoted. A genuinely new candidate needs a
 different configuration or new training data.
+
+## Between-season retraining (amendment A11)
+
+The champion was trained on 2008–2022. The between-season retrain adds the completed 2023 season and compares
+the candidate with the champion on the 2024 and 2025 seasons, which neither model was trained on
+(`docs/contracts.md` section 7, "Amendment A11").
+
+```bash
+python ml/freeze_eval_set.py --name validation-v2 --verify                    # 2024-2025 set, byte for byte
+python ml/train_candidate.py --config ml/configs/candidate-lr-2008-2023.yaml  # stage the 2008-2023 candidate
+python ml/promote.py ml/outputs/candidates/<version> --eval-set validation-v2 --dry-run   # gate report only
+python ml/promote.py ml/outputs/candidates/<version> --eval-set validation-v2            # promote on a pass
+```
+
+- **Data.** `configs/candidate-lr-2008-2023.yaml` is the champion's configuration with one change, the
+  window `training_seasons: [2008, 2023]` (training split plus the 2023 validation split; 977 matches,
+  113,865 states). Nothing was tuned. Test seasons (2024–2025) and the 2026 hold-out can never be in a
+  window; the window must end before the first season of the configured frozen set, and no frozen-set match
+  may be a training row.
+- **Frozen set `validation-v2`.** The 145 original Cricsheet files of 2024 and 2025: 138 usable matches and
+  15,941 states (identical to the M3 test rows), checksum
+  `sha256:b3438a548c5db9bbb53749403e232935e7c74cf9eec23413c60fe8765f035a0b`, pinned in `quality_gate.py`.
+  The gate reproduces the champion's recorded 2024–2025 test metrics on it exactly.
+- **Gate.** The unchanged M5-5 rule (same margins, bootstrap, decisions and human-approval rule). The leakage
+  guard uses the set's first season: a 2008–2023 candidate is refused on `validation-v1` and accepted on
+  `validation-v2`. `--check-champion` uses the set recorded in `champion.json`, so the Jenkins command is the
+  same before and after such a promotion.
+- **Limitations (state them with any `validation-v2` result).** 2024–2025 were the champion's one-time M4
+  test seasons, reported before this set existed, so gate results on it are operational comparisons, not
+  independent evaluation evidence. A candidate selected with it has no untouched test season left (2026 was
+  used by M8.2 and M8.2.1). A candidate trained on 2023 replays 2023 matches in-sample.
+- **In Jenkins.** The manually triggered job `ipl-ml-retrain` (`ci/retrain.Jenkinsfile`, `docs/jenkins.md`)
+  runs the first three commands above, after rebuilding the processed dataset, and archives the candidate
+  and the gate report. It never runs the fourth, so promoting a candidate stays a human step: run
+  `ml/promote.py` without `--dry-run` (with `--accept-inconclusive` only for an approved inconclusive pass),
+  then open a reviewed pull request.

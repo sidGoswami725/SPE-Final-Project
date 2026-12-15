@@ -11,6 +11,13 @@ section 2 bundle format and `metadata.json` example, and the library bullet in s
 bundles as `ipl_core.model` loads them today. The other sections are unchanged; the pending revision 6–9
 texts remain in `ml/reports/contracts-rev*-text.md`.
 
+**Update 2026-12-14 (amendment A11, between-season retraining; approved 2026-12-15):** a candidate's
+training window is configurable within 2008–2023, and a second frozen gate set `validation-v2` (the 2024
+and 2025 seasons) compares a candidate trained up to 2023 with the champion. Changed: the test-split row in
+section 1, the gate and candidate metadata bullets in section 2, and section 7 (new subsection "Amendment
+A11"). The approved M5-5 rule itself (margins, bootstrap, decisions, human approval, first-model and reset
+rules) is unchanged.
+
 | Area | Owner | Consumers |
 |---|---|---|
 | `ipl_core/` (parsing, features, model loading), `ml/`, `data/`, `models/` | ML (Siddharth, remote Linux PC) | backend, training, Jenkins quality gate |
@@ -169,7 +176,7 @@ terminal state.
 |---|---|---|
 | Train | ≤ 2022 | Fitting models |
 | Validation | 2023 | Model selection, hyper-parameters, **the quality gate's frozen evaluation set** |
-| Test | 2024–2025 | **Final evaluation only.** Never used for selection, tuning or the quality gate. Reported once per release candidate in the final report. |
+| Test | 2024–2025 | **Final evaluation only.** Never used for selection, tuning or the quality gate. Reported once per release candidate in the final report. **Exception (A11, section 7):** after the champion's one-time M4 test, these seasons became the frozen gate set `validation-v2` for between-season retraining; they are never training data. |
 | Extra hold-out | 2026 (if present) | Not used until the final report; optional extra evaluation |
 
 The exact boundaries are recorded in each bundle's metadata.
@@ -234,17 +241,21 @@ quality gate; `load_bundle()` requires `bundle_format`, `version`, `algorithm`, 
 }
 ```
 
-- **(gate)** `training.seasons` and `split.train_until`: the gate refuses a bundle trained on 2023 or later
-  (leakage). `base_rate.p`: the first-model and reset rule. `model_sha256`: identity in the gate report.
+- **(gate)** `training.seasons` and `split.train_until`: the gate refuses a bundle trained on any season from
+  the first season of the evaluation set in use onwards (leakage): 2023 or later for `validation-v1`, 2024 or
+  later for `validation-v2` (A11). `base_rate.p`: the first-model and reset rule. `model_sha256`: identity in the gate report.
 - **The M4 champion** (`ml/package_bundle.py`, a byte copy of the M4 model) also has
   `training.config_id`, `historical_m4_results` (its 2023 validation and one-time 2024–2025 test results,
   copied from the M4 records and never recomputed) and `source` (checksums of those records, packaging
   time and commit).
-- **A candidate** (`ml/train_candidate.py`) also has `training.split` (`"train"`), `trained_at`, `config`,
-  `config_file`, `config_sha256` and `max_iter`; `dataset.train_csv_sha256`, `training_match_ids_sha256`
-  and `eval_set_overlap` (always 0); `reproducibility` (`training_commit`, `code_dirty`, and the two
+- **A candidate** (`ml/train_candidate.py`) also has `training.window` (the configured
+  `training_seasons`), `training.split` (`"train"`, or `"train+validation"` for a window ending in 2023),
+  `trained_at`, `config`, `config_file`, `config_sha256` and `max_iter`; `split.gate_eval_set` (the
+  frozen set named by its configuration, and its seasons); `dataset.train_csv_sha256`,
+  `split_files_sha256`, `training_match_ids_sha256`, `eval_set`, `eval_set_seasons` and
+  `eval_set_overlap` (always 0); `reproducibility` (`training_commit`, `code_dirty`, and the two
   determinism checks: a second fit and the reloaded file give identical predictions); and `evidence`
-  (`independent_test: null`: a candidate is never evaluated on 2024–2025 or 2026).
+  (`independent_test: null`: a candidate has no independent test result and is never evaluated on 2026).
 
 `load_bundle()` **refuses**, with a typed error, before the model file is unpickled: a missing bundle
 directory or file (`BundleNotFound`); unreadable or incomplete metadata, an unknown algorithm or a
@@ -474,8 +485,17 @@ contract change.
   an error if the usable or exclusion counts differ from the manifest (that would be an `ipl_core` rule
   change, which needs a contract change).
 - The set is never modified; a new set gets a new directory name.
-- The 2024–2025 test seasons and the 2026 season are **not** part of it (section 1), and the gate never
-  reads them.
+- The 2024–2025 test seasons and the 2026 season are **not** part of it (section 1). The gate never reads
+  the 2026 season.
+- **`data/eval/validation-v2/` (A11)** holds the **145 original Cricsheet JSON files of the 2024 and 2025
+  seasons**, frozen the same way (`python ml/freeze_eval_set.py --name validation-v2`). 138 matches are
+  usable (15,941 non-terminal states, identical to the M3 test rows); 7 are excluded (DLS or revised target
+  1, no result 3, reduced overs 2, tie 1). Set checksum
+  `sha256:b3438a548c5db9bbb53749403e232935e7c74cf9eec23413c60fe8765f035a0b`. It is used only with
+  `--eval-set validation-v2` (see "Amendment A11"); `validation-v1` stays the default.
+- Every registered set (`quality_gate.EVAL_SETS`) has its name, seasons and checksum pinned in code; the
+  gate refuses an unregistered name, a set whose manifest carries another name, and any match outside the
+  set's seasons.
 
 ### Gate rules
 
@@ -483,13 +503,17 @@ The gate (`ml/quality_gate.py`) scores the **candidate** and the **champion** on
 `Bundle.predict_proba`. **Primary metrics:** match-weighted log-loss and Brier score (section 1).
 Accuracy, state-weighted metrics and ECE are reported and never decide.
 
-**Leakage guard:** a bundle whose `training.seasons` or `split.train_until` reaches 2023 or later is
-refused as an error: the gate would score it on its own training matches. Candidates are trained on the
-training split only (2008–2022; `ml/train_candidate.py`), with no frozen-set match among their rows.
+**Leakage guard:** a bundle whose `training.seasons` or `split.train_until` reaches the first season of the
+evaluation set in use (2023 for `validation-v1`, 2024 for `validation-v2`) is refused as an error: the gate
+would score it on its own training matches. The check applies to the candidate and the champion. Candidates
+are trained on their configured window (`ml/train_candidate.py`): within the training and validation
+splits (2008–2023), ending before the first season of the frozen set their configuration names, with no
+frozen-set match among their rows.
 
 **Compare mode (a champion exists and loads):**
-- **Bootstrap:** for each primary metric, the per-match difference d = candidate − champion over the 71
-  usable matches; mean and 95% percentile interval [lo, hi] from **2000 paired resamples of matches**,
+- **Bootstrap:** for each primary metric, the per-match difference d = candidate − champion over the
+  usable matches of the frozen set in use (71 for `validation-v1`, 138 for `validation-v2`); mean and 95%
+  percentile interval [lo, hi] from **2000 paired resamples of matches**,
   fixed seed 20261205, recorded in the report.
 - **Margins:** δ = **0.005** for match-weighted log-loss and δ = **0.002** for match-weighted Brier.
 - **Classification per metric:** **non-inferior** if hi ≤ δ; otherwise **regression** if lo > 0;
@@ -529,6 +553,42 @@ result, outcome and label). It never describes the result as independent validat
 1 failed, 2 error (invalid set or bundle, leakage, missing files), 3 passed but inconclusive (needs human
 approval). On failure or error nothing is promoted and the deployed champion stays in place.
 
+### Amendment A11: between-season retraining (proposed 2026-12-14, approved 2026-12-15)
+
+The champion has been trained on 2008–2022 only. A11 lets a candidate add a completed season and be compared
+with the champion on later seasons that neither model was trained on.
+
+- **Training window:** `training_seasons: [first, last]` in the candidate configuration replaces
+  `training_split`. Allowed seasons are those of the training and validation splits (2008–2023); the test
+  seasons (2024–2025) and the 2026 hold-out are never training data. The window must end before the first
+  season of the configuration's frozen set, its first and last seasons must have rows, and no frozen-set
+  match may be among the rows. `ml/configs/candidate-lr.yaml` keeps the champion's window (2008–2022, gated
+  on `validation-v1`) and still reproduces the champion exactly.
+- **The demonstration candidate:** `ml/configs/candidate-lr-2008-2023.yaml`, the champion's configuration
+  with only the window changed to 2008–2023 (no setting tuned), gated against the champion on
+  `validation-v2` with the unchanged M5-5 rule:
+  `python ml/promote.py ml/outputs/candidates/<version> --eval-set validation-v2 [--dry-run]`.
+- **Limitations, to be stated wherever a `validation-v2` result is shown:**
+  - 2024–2025 were the champion's one-time M4 test seasons, and their results were reported before this set
+    existed. A gate result on `validation-v2` compares models operationally; it is **not independent
+    evaluation evidence**.
+  - A candidate promoted on `validation-v2` has **no untouched test season left**: 2026 was used by the
+    M8.2 evaluation and the M8.2.1 adaptation experiment.
+  - The 2024–2025 matches are not training data for this candidate, so a later retrain that adds them
+    needs another, later frozen set (a new name and a new amendment).
+  - A candidate trained on 2023 serves Historical Replay of 2023 matches in-sample, as the champion
+    already does for 2008–2022.
+- **Training never promotes.** A candidate is trained either on the ML machine or by the manually triggered
+  Jenkins job `ipl-ml-retrain` (`ci/retrain.Jenkinsfile`, see "CI flow"). A completed training run never
+  changes the champion: the candidate is staged in the gitignored `ml/outputs/candidates/`, and
+  `ml/promote.py` writes `models/` only on a pass and only when run without `--dry-run`. A `failed` result
+  (regression, `failed (inconclusive)` or no change) or an error leaves `models/` and `champion.json`
+  unchanged, and a `passed (inconclusive)` result needs explicit human approval (`--accept-inconclusive`).
+  Promotion is a human step, and every promotion reaches `main` only as a reviewed change (section 2).
+- **The deployment pipeline verifies; it never trains or promotes.** Its Quality gate stage re-checks the
+  committed champion (`--check-champion`, see "CI flow") and stops the build before any image is built or
+  deployed if the champion does not pass.
+
 ### CI flow
 
 - Jenkins runs the single `main` pipeline (`Jenkinsfile`, `docs/jenkins.md`): checkout, tests,
@@ -538,9 +598,22 @@ approval). On failure or error nothing is promoted and the deployed champion sta
   promotion is re-compared with `previous` (which must still be in `models/`) and must reproduce the
   recorded outcome (an inconclusive outcome must record the human approval), the recorded evaluation-set
   checksum and gate-report checksum must match; a first-model or reset promotion, or a pointer without a
-  `gate` record, is checked with the first-model rule. Any failure stops the build before images are
+  `gate` record, is checked with the first-model rule. The check uses the frozen set named in the
+  champion's `gate.eval_set` (`validation-v1` when there is no gate record), so the Jenkins command does not
+  change when a champion is promoted on `validation-v2`. Any failure stops the build before images are
   built, published or deployed. The report is archived.
-- Training and promotion run on the ML machine, never in Jenkins; the gate stage only reads.
+- The `main` pipeline never trains or promotes; its gate stage only reads.
+- **Retraining job** `ipl-ml-retrain` (`ci/retrain.Jenkinsfile`; amendment A11): a separate job, started by
+  hand, with no webhook and no credentials. On the same agent it checks out a branch or commit, rebuilds the
+  processed dataset from the recorded snapshot, verifies the frozen set named in the candidate's
+  configuration, trains one candidate, and runs the unchanged gate with
+  `ml/promote.py <candidate> --eval-set <set> --dry-run`. Builds end as follows:
+  - **Rejected** (exit 1) or **gate error** (exit 2): the build fails.
+  - **`passed (inconclusive)`** (exit 3): the build is unstable, and the result needs explicit human approval.
+  - **Pass** (exit 0): the build succeeds, and nothing is promoted.
+
+  Every build archives the candidate and the reports, and checks that `models/` and `champion.json` are
+  byte-identical to the checkout. Promotion stays the human step above.
 - Multibranch PR builds with a required GitHub status check are a **deferred enhancement**; until then
   the promotion commit is reviewed before it is pushed to `main`, and the gate stage blocks deployment of
   a champion that does not pass.

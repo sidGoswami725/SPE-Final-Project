@@ -4,14 +4,16 @@
 # models/20261205-lr-3c091d5c8cc8/metadata.json). Nothing here was tuned for this file: a different value
 # defines a different candidate, which must then pass the quality gate (ml/quality_gate.py) to be promoted.
 #
-# Data: the training split only (2008-2022). Validation (2023) is the gate's frozen evaluation set, test
-# (2024-2025) is final evaluation only, and the 2026 season is never used for training or selection.
+# Data: the training window 2008-2022 (the training split), exactly the champion's. Validation (2023) is the
+# gate's frozen evaluation set validation-v1, test (2024-2025) was the champion's one-time final evaluation, and 2026 is
+# never used for training or selection. The between-season retraining candidate (2008-2023, gated on
+# validation-v2) is ml/configs/candidate-lr-2008-2023.yaml (docs/contracts.md amendment A11).
 
 name: lr-m4-config
 seed: 20261205
 data_dir: data/processed/states-v2     # the M3 build (python ml/build_datasets.py); manifest checksums verified
 output_dir: ml/outputs/candidates      # gitignored staging area; promotion copies a passing bundle to models/
-training_split: train                  # the only accepted value
+training_seasons: [2008, 2022]         # first and last training season, inclusive (the champion's window)
 eval_set: data/eval/validation-v1      # none of its matches may appear in the training rows
 
 model:
