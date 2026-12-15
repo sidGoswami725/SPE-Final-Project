@@ -141,9 +141,9 @@ prefix: `git --git-dir=/root/ipl-retrain-src.git fetch -q origin '+refs/heads/*:
 | Build Triggers | none |
 
 Before the branch is on GitHub, *Definition: Pipeline script* with the contents of
-`ci/retrain.Jenkinsfile` pasted in does the same. Until the first build has run, the job shows *Build Now*.
-That first build uses the defaults and registers the parameters; after it, *Build with Parameters*
-appears.
+`ci/retrain.Jenkinsfile` pasted in does the same. The first build of a new job only registers the
+parameters: Jenkins does not pass them to its shell steps yet, so it fails at Checkout with
+`REPO_URL: unbound variable`. Every later build is started with *Build with Parameters*.
 
 ### After a successful build: human-reviewed promotion
 
