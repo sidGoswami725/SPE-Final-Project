@@ -111,8 +111,10 @@ Ansible runs in WSL. Follow the guides in this order:
 | 3. Vault (optional source of the pipeline's secrets) | [docs/vault.md](docs/vault.md) |
 | 4. ELK stack and Kibana dashboard | [docs/logging.md](docs/logging.md) |
 
-Model training and promotion run outside the pipeline: see [ml/README.md](ml/README.md). API and data contracts are
-in [docs/contracts.md](docs/contracts.md).
+Model training and promotion run outside the deployment pipeline: see [ml/README.md](ml/README.md). A separate,
+manually started Jenkins job trains and gates a candidate but never promotes it
+([docs/jenkins.md](docs/jenkins.md#retraining-job-ipl-ml-retrain)). API and data contracts are in
+[docs/contracts.md](docs/contracts.md).
 
 ## Repository layout
 
